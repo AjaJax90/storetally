@@ -1,45 +1,19 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDownToLine,
-  ArrowUpRight,
-  Bell,
-  Box,
-  Camera,
-  Check,
-  ChevronRight,
-  Clock3,
-  Image as ImageIcon,
-  Instagram,
-  Megaphone,
-  Mic,
-  Minus,
-  MoreHorizontal,
-  PackageCheck,
-  Plus,
-  ScanLine,
-  Send,
-  Sparkles,
-  Store,
-  TriangleAlert,
-  Upload,
-  UserRound,
-  UsersRound,
-  WandSparkles,
-  X,
+  ArrowDownToLine, ArrowUpRight, Bell, Box, Camera, Check, ChevronRight, Clock3,
+  Download, FileSearch, Filter, Image as ImageIcon, Instagram, Megaphone, Mic, Minus,
+  MoreHorizontal, PackageCheck, Plus, ScanLine, Search, Send, Sparkles, Store,
+  TriangleAlert, UserRound, UsersRound, WandSparkles, X, ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
 
 type Tab = "today" | "inventory" | "grow";
 type CaptureMode = "shelf" | "individual";
-
-type Product = {
-  id: string;
-  name: string;
-  size: string;
-  price: number;
-  quantity: number;
-  image: string;
-};
+type Payment = "Cash" | "Transfer" | "POS" | "Debt";
+type Product = { id: string; name: string; size: string; price: number; quantity: number; image: string; tags?: string[] };
+type Sale = { id: string; date: string; item: string; quantity: number; amount: number; customer: string; phone: string; payment: Payment; staff: string; proof: string[]; happyPhoto?: string };
+type DayRecord = { id: string; date: string; staff: string; checkIn: string; checkOut: string; selfie: string; sales: Sale[]; variance: number; opening: string; closing: string };
+type Customer = { id: string; name: string; phone: string; firstPurchaseDate: string; lastPurchase: string; totalSpent: number; itemsBought: string[]; photoConsent: boolean };
 
 const imagePool = [
   "https://images.unsplash.com/photo-1551488831-00ddcb6c6bd3?auto=format&fit=crop&w=700&q=85",
@@ -49,317 +23,82 @@ const imagePool = [
   "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=700&q=85",
   "https://images.unsplash.com/photo-1596755389378-c31d21fd1273?auto=format&fit=crop&w=700&q=85",
 ];
-
-const seedCatalog: Product[] = [
-  { id: "seed-1", name: "Blue Ankara", size: "XL", price: 18000, quantity: 1, image: imagePool[0] },
-  { id: "seed-2", name: "Red Thrift Gown", size: "L", price: 22000, quantity: 1, image: imagePool[1] },
-  { id: "seed-3", name: "Ivory Co-ord", size: "M", price: 32000, quantity: 1, image: imagePool[2] },
-  { id: "seed-4", name: "Indigo Shirt", size: "XXL", price: 15000, quantity: 1, image: imagePool[3] },
-  { id: "seed-5", name: "Print Wrap Dress", size: "L", price: 27500, quantity: 1, image: imagePool[4] },
-  { id: "seed-6", name: "Green Linen Set", size: "XL", price: 41000, quantity: 1, image: imagePool[5] },
+const sizeOptions = ["XS", "S", "M", "L", "XL", "XXL", "3XL"];
+const boutiqueProducts: Product[] = [
+  { id: "p1", name: "Royal Blue Palazzo Set", size: "XL", price: 28000, quantity: 4, image: imagePool[0], tags: ["Color: Royal Blue", "Fabric: Ankara", "Cut: Palazzo Set"] },
+  { id: "p2", name: "Emerald Green Maxi Dress", size: "L", price: 35000, quantity: 3, image: imagePool[1], tags: ["Color: Emerald", "Fabric: Crepe", "Cut: Maxi Dress"] },
+  { id: "p3", name: "Black Straight Leg Blazer Set", size: "M", price: 45000, quantity: 2, image: imagePool[2], tags: ["Color: Black", "Fabric: Crepe", "Cut: Straight Leg Set"] },
+  { id: "p4", name: "Light Blue Baggie Jeans", size: "XL", price: 22000, quantity: 5, image: imagePool[3], tags: ["Color: Light Blue", "Fabric: Denim", "Cut: Baggie"] },
+  { id: "p5", name: "Wine Red Pencil Skirt", size: "L", price: 18000, quantity: 3, image: imagePool[4], tags: ["Color: Wine Red", "Fabric: Cotton", "Cut: Pencil Skirt"] },
+  { id: "p6", name: "Beige Cargo Two-Piece Set", size: "XXL", price: 32000, quantity: 2, image: imagePool[5], tags: ["Color: Beige", "Fabric: Linen", "Cut: Cargo Set"] },
+];
+const seedSales: Sale[] = [
+  { id: "s1", date: "2026-10-29", item: "Royal Blue Palazzo Set", quantity: 2, amount: 52500, customer: "Funke", phone: "08134567890", payment: "Transfer", staff: "Ada", proof: [imagePool[0], imagePool[4]], happyPhoto: imagePool[1] },
+  { id: "s2", date: "2026-10-29", item: "Emerald Green Maxi Dress", quantity: 1, amount: 35000, customer: "Amaka", phone: "08099887766", payment: "Cash", staff: "Ada", proof: [imagePool[1], imagePool[5]] },
+];
+const seedHistory: DayRecord[] = [
+  { id: "d1", date: "2026-10-29", staff: "Ada", checkIn: "9:03am", checkOut: "8:14pm", selfie: imagePool[2], sales: seedSales, variance: -1200, opening: imagePool[4], closing: imagePool[1] },
+  { id: "d2", date: "2026-10-28", staff: "Ada", checkIn: "9:08am", checkOut: "8:01pm", selfie: imagePool[3], sales: [{ ...seedSales[0], id: "s3", date: "2026-10-28", customer: "Blessing", phone: "08112223344", quantity: 1, amount: 28000 }], variance: 0, opening: imagePool[0], closing: imagePool[5] },
+  { id: "d3", date: "2026-10-27", staff: "Ada", checkIn: "9:01am", checkOut: "7:56pm", selfie: imagePool[1], sales: [{ ...seedSales[1], id: "s4", date: "2026-10-27", customer: "Tolu", phone: "08034445566" }], variance: -500, opening: imagePool[2], closing: imagePool[3] },
+];
+const seedCustomers: Customer[] = [
+  { id: "c1", name: "Funke", phone: "08134567890", firstPurchaseDate: "2026-10-12", lastPurchase: "Royal Blue Palazzo Set", totalSpent: 52500, itemsBought: ["Royal Blue Palazzo Set"], photoConsent: true },
+  { id: "c2", name: "Amaka", phone: "08099887766", firstPurchaseDate: "2026-10-20", lastPurchase: "Emerald Green Maxi Dress", totalSpent: 35000, itemsBought: ["Emerald Green Maxi Dress"], photoConsent: false },
 ];
 
-const sizeOptions = ["XS", "S", "M", "L", "XL", "XXL", "3XL"];
-
-function naira(value: number) {
-  return `₦${value.toLocaleString("en-NG")}`;
-}
-
-function formatTime(date = new Date()) {
-  return date.toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit" });
+function naira(value: number) { return `₦${value.toLocaleString("en-NG")}`; }
+function formatDate(date: string) { return new Date(`${date}T12:00:00`).toLocaleDateString("en-NG", { month: "short", day: "numeric", year: "numeric" }); }
+function notify(message = "Posted!") { toast.success(message, { description: "Your CJ Love update is ready." }); }
+function useStored<T>(key: string, fallback: T) {
+  const [value, setValue] = useState<T>(() => { try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch { return fallback; } });
+  useEffect(() => { localStorage.setItem(key, JSON.stringify(value)); }, [key, value]);
+  return [value, setValue] as const;
 }
 
 function SectionTitle({ eyebrow, title, action, onAction }: { eyebrow?: string; title: string; action?: string; onAction?: () => void }) {
-  return (
-    <div className="section-title-row">
-      <div>
-        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
-        <h2>{title}</h2>
-      </div>
-      {action && <button className="text-action" onClick={onAction}>{action}<ChevronRight size={15} /></button>}
-    </div>
-  );
+  return <div className="section-title-row"><div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h2>{title}</h2></div>{action && <button className="text-action" onClick={onAction}>{action}<ChevronRight size={15} /></button>}</div>;
+}
+function PhotoPlaceholder({ src, label, sublabel, onClick }: { src?: string; label: string; sublabel?: string; onClick?: () => void }) {
+  return <button className="photo-placeholder" onClick={onClick}>{src ? <img src={src} alt={label} /> : <div className="rack-illustration"><span /><span /><span /><span /><span /></div>}<div className="photo-label"><span>{label}</span>{sublabel && <small>{sublabel}</small>}</div></button>;
+}
+function MetricCard({ label, value, detail, icon, tone = "neutral", badge }: { label: string; value: string; detail?: string; icon: React.ReactNode; tone?: string; badge?: string }) {
+  return <div className={`metric-card metric-${tone}`}><div className="metric-top"><span className="metric-icon">{icon}</span>{badge && <span className="metric-badge">{badge}</span>}</div><p>{label}</p><strong>{value}</strong>{detail && <small>{detail}</small>}</div>;
 }
 
-function PhotoPlaceholder({ src, label, sublabel, className = "" }: { src?: string; label: string; sublabel?: string; className?: string }) {
-  return (
-    <div className={`photo-placeholder ${className}`}>
-      {src ? <img src={src} alt={label} /> : <div className="rack-illustration"><span /><span /><span /><span /><span /></div>}
-      <div className="photo-label"><span>{label}</span>{sublabel && <small>{sublabel}</small>}</div>
-    </div>
-  );
+function HistorySheet({ history, onClose, onExport }: { history: DayRecord[]; onClose: () => void; onExport: (rows: DayRecord[]) => void }) {
+  const [query, setQuery] = useState(""); const [staff, setStaff] = useState("All"); const [payment, setPayment] = useState("All"); const [fromDate, setFromDate] = useState(""); const [toDate, setToDate] = useState(""); const [sort, setSort] = useState<"new" | "old">("new"); const [page, setPage] = useState(1); const [viewer, setViewer] = useState<string>();
+  const filtered = useMemo(() => { const q = query.toLowerCase(); const rows = history.filter((day) => (staff === "All" || day.staff === staff) && (!fromDate || day.date >= fromDate) && (!toDate || day.date <= toDate) && day.sales.some((sale) => payment === "All" || sale.payment === payment) && (!q || `${day.date} ${day.staff} ${day.sales.map((s) => `${s.customer} ${s.item} ${s.phone}`).join(" ")}`.toLowerCase().includes(q))); return sort === "new" ? rows : [...rows].reverse(); }, [history, query, staff, payment, fromDate, toDate, sort]);
+  const visible = filtered.slice(0, page * 20);
+  return <div className="modal-layer"><div className="sheet-backdrop" onClick={onClose} /><section className="history-sheet"><div className="sheet-handle" /><div className="sheet-header"><div><p className="eyebrow">FOREVER RECORD</p><h2>Proof history</h2><p className="muted">Every day since CJ Love opened. Nothing is auto-deleted.</p></div><button className="icon-button" onClick={onClose}><X size={18} /></button></div><div className="history-search"><Search size={16} /><input value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} placeholder="Search by customer name, item, date, staff..." /></div><div className="history-filters"><select value={staff} onChange={(e) => setStaff(e.target.value)}><option>All</option><option>Ada</option></select><select value={payment} onChange={(e) => setPayment(e.target.value)}><option>All</option><option>Cash</option><option>Transfer</option><option>POS</option><option>Debt</option></select><label className="date-filter"><span>From</span><input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} /></label><label className="date-filter"><span>To</span><input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} /></label><button className="filter-button" onClick={() => { setFromDate(""); setToDate(""); }}><Filter size={14} /> Clear</button></div><div className="history-toolbar"><span>{filtered.length} days found · 20 per load</span><div><button className={sort === "new" ? "active" : ""} onClick={() => setSort("new")}>Newest first</button><button className={sort === "old" ? "active" : ""} onClick={() => setSort("old")}>Oldest first</button></div></div><div className="history-list">{visible.map((day) => <article className="history-day" key={day.id}><div className="history-day-head"><div><strong>{formatDate(day.date)}</strong><span><UserRound size={12} /> {day.staff} · {day.checkIn} → {day.checkOut}</span></div><span className={day.variance < 0 ? "variance-bad" : "variance-good"}>{day.variance < 0 ? `-${naira(Math.abs(day.variance))}` : "No variance"}</span></div><div className="history-proof-row"><button onClick={() => setViewer(day.opening)}><img src={day.opening} alt="Opening proof" /><small>Opening</small></button><button onClick={() => setViewer(day.closing)}><img src={day.closing} alt="Closing proof" /><small>Closing</small></button><button onClick={() => setViewer(day.selfie)}><img src={day.selfie} alt="Staff selfie" /><small>Selfie</small></button></div>{day.sales.map((sale) => <div className="history-sale" key={sale.id}><div className="sale-main"><PackageCheck size={15} /><div><strong>{sale.quantity}x {sale.item}</strong><span>{naira(sale.amount)} · {sale.payment} · Customer: {sale.customer} {sale.phone}</span></div></div><button className="receipt-button" onClick={() => setViewer(sale.proof[0])}><FileSearch size={13} /> View Receipt / Proof</button></div>)}</article>)}{visible.length < filtered.length && <button className="load-more" onClick={() => setPage((p) => p + 1)}>Load 20 more days</button>}{!visible.length && <div className="empty-state">No history matches these filters.</div>}</div><button className="export-button" onClick={() => onExport(filtered)}><Download size={16} /> Export History (CSV)</button>{viewer && <div className="viewer-layer" onClick={() => setViewer(undefined)}><img src={viewer} alt="Expanded proof" /><span><ZoomIn size={16} /> Tap anywhere to close</span></div>}</section></div>;
 }
 
-function MetricCard({ label, value, detail, icon, tone = "neutral", badge }: { label: string; value: string; detail?: string; icon: React.ReactNode; tone?: "neutral" | "danger" | "success" | "purple"; badge?: string }) {
-  return (
-    <div className={`metric-card metric-${tone}`}>
-      <div className="metric-top"><span className="metric-icon">{icon}</span>{badge && <span className="metric-badge">{badge}</span>}</div>
-      <p>{label}</p>
-      <strong>{value}</strong>
-      {detail && <small>{detail}</small>}
-    </div>
-  );
+function SaleSheet({ products, onClose, onSaved }: { products: Product[]; onClose: () => void; onSaved: (sale: Sale, customer: Customer) => void }) {
+  const [step, setStep] = useState(1); const [itemId, setItemId] = useState(products[0]?.id || "p1"); const [quantity, setQuantity] = useState(1); const [payment, setPayment] = useState<Payment>("Transfer"); const [name, setName] = useState(""); const [phone, setPhone] = useState(""); const [consent, setConsent] = useState(true); const [happy, setHappy] = useState(false); const [photo, setPhoto] = useState<string>(); const [faceBlur, setFaceBlur] = useState(true); const fileRef = useRef<HTMLInputElement>(null); const product = products.find((p) => p.id === itemId) || products[0];
+  const capture = (file?: File) => { if (!file) return; setPhoto(URL.createObjectURL(file)); };
+  const save = () => { if (!name.trim() || phone.replace(/\D/g, "").length < 7) { toast.error("Customer details required", { description: "Add a name and a valid Nigerian phone number." }); return; } const sale: Sale = { id: `sale-${Date.now()}`, date: "2026-10-29", item: product.name, quantity, amount: product.price * quantity, customer: name, phone, payment, staff: "Ada", proof: [product.image], happyPhoto: photo }; const customer: Customer = { id: `customer-${Date.now()}`, name, phone, firstPurchaseDate: "2026-10-29", lastPurchase: product.name, totalSpent: product.price * quantity, itemsBought: [product.name], photoConsent: consent }; onSaved(sale, customer); };
+  return <div className="modal-layer"><div className="sheet-backdrop" onClick={onClose} /><section className="sale-sheet"><div className="sheet-handle" /><div className="sheet-header"><div><p className="eyebrow">RECORD SALE + CUSTOMER</p><h2>{step === 1 ? "Select the piece" : step === 2 ? "Payment details" : "Customer info card"}</h2><p className="muted">Step {step} of 3 · Mandatory for repeat sales</p></div><button className="icon-button" onClick={onClose}><X size={18} /></button></div>{step === 1 && <div className="sale-step"><div className="sale-product-list">{products.map((p) => <button className={itemId === p.id ? "selected" : ""} key={p.id} onClick={() => setItemId(p.id)}><img src={p.image} alt={p.name} /><span><strong>{p.name}</strong><small>{p.tags?.[0]} · {naira(p.price)}</small></span>{itemId === p.id && <Check size={15} />}</button>)}</div><button className="primary-button full-button" onClick={() => setStep(2)}>Continue <ChevronRight size={16} /></button></div>}{step === 2 && <div className="sale-step"><div className="selected-sale"><img src={product.image} alt={product.name} /><div><strong>{product.name}</strong><span>{naira(product.price)} each</span></div></div><div className="quantity-row"><span>Quantity</span><div className="stepper large"><button onClick={() => setQuantity((q) => Math.max(1, q - 1))}><Minus size={15} /></button><b>{quantity}</b><button onClick={() => setQuantity((q) => q + 1)}><Plus size={15} /></button></div></div><label className="form-label">Payment method</label><div className="payment-pills">{(["Cash", "Transfer", "POS", "Debt"] as Payment[]).map((p) => <button className={payment === p ? "selected" : ""} key={p} onClick={() => setPayment(p)}>{p}</button>)}</div><div className="sale-total"><span>Total</span><strong>{naira(product.price * quantity)}</strong></div><button className="primary-button full-button" onClick={() => setStep(3)}>Continue <ChevronRight size={16} /></button></div>}{step === 3 && <div className="sale-step"><div className="customer-form"><label>Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Funke" /><button onClick={() => toast("Listening…", { description: "Say the customer name." })}><Mic size={15} /></button></label><label>Phone / WhatsApp<div className="phone-field"><span>+234</span><input value={phone.replace(/^\+234/, "")} onChange={(e) => setPhone(`+234${e.target.value.replace(/\D/g, "")}`)} inputMode="numeric" placeholder="0813..." /></div><button className="whatsapp-fill" onClick={() => { setName("Funke"); setPhone("+2348134567890"); toast.success("Contact imported from WhatsApp (mock)"); }}>Get from WhatsApp</button></label><div className="toggle-row"><div><strong>Save customer &amp; send receipt on WhatsApp?</strong><small>Keep their purchase history forever</small></div><button className={`toggle ${consent ? "on" : ""}`} onClick={() => setConsent((v) => !v)}><span /></button></div><div className="toggle-row"><div><strong>Add Happy Customer Photo/Video for Status?</strong><small>Auto-caption: Another happy CJ Love queen! 💃 {product.name} - Wuse II</small></div><button className={`toggle ${happy ? "on" : ""}`} onClick={() => setHappy((v) => !v)}><span /></button></div>{happy && <div className="happy-capture">{photo ? <img src={photo} alt="Happy customer" /> : <button onClick={() => fileRef.current?.click()}><Camera size={19} /><span>Add Photo or 10s Video</span><small>Face blur {faceBlur ? "ON" : "OFF"}</small></button>}<input ref={fileRef} className="hidden-input" type="file" accept="image/*,video/*" capture="user" onChange={(e) => capture(e.target.files?.[0])} />{photo && <button className="blur-toggle" onClick={() => setFaceBlur((v) => !v)}>{faceBlur ? "Face blur ON" : "Face blur OFF"}</button>}</div>}</div><button className="primary-button full-button" onClick={save}><Check size={17} /> Save Sale + Customer</button></div>}</section></div>;
 }
 
 export default function Home() {
-  const [activeTab, setActiveTab] = useState<Tab>("today");
-  const [captureMode, setCaptureMode] = useState<CaptureMode>("shelf");
-  const [selfiePreview, setSelfiePreview] = useState<string>();
-  const [selfieTime, setSelfieTime] = useState("9:03am");
-  const [shelfPreview, setShelfPreview] = useState<string>();
-  const [itemPreview, setItemPreview] = useState<string>();
-  const [shelfLoading, setShelfLoading] = useState(false);
-  const [voiceActive, setVoiceActive] = useState(false);
-  const [shelfCounts, setShelfCounts] = useState({ ankara: 6, gown: 12 });
-  const [shelfPrice, setShelfPrice] = useState("18000");
-  const [selectedSizes, setSelectedSizes] = useState<string[]>(["XL"]);
-  const [itemPrice, setItemPrice] = useState("18000");
-  const [itemQuantity, setItemQuantity] = useState(1);
-  const [itemsAdded, setItemsAdded] = useState(10);
-  const [addedItems, setAddedItems] = useState<Product[]>([
-    { id: "added-1", name: "Blue Ankara", size: "XL", price: 18000, quantity: 1, image: imagePool[0] },
-    { id: "added-2", name: "Red Thrift Gown", size: "L", price: 22000, quantity: 1, image: imagePool[1] },
-    { id: "added-3", name: "Ivory Co-ord", size: "M", price: 32000, quantity: 1, image: imagePool[2] },
-  ]);
-  const [catalogImage, setCatalogImage] = useState<string>();
-  const selfieInput = useRef<HTMLInputElement>(null);
-  const shelfInput = useRef<HTMLInputElement>(null);
-  const itemInput = useRef<HTMLInputElement>(null);
+  const [activeTab, setActiveTab] = useState<Tab>("today"); const [captureMode, setCaptureMode] = useState<CaptureMode>("shelf");
+  const [products, setProducts] = useStored<Product[]>("storetally-products-v3", boutiqueProducts); const [history, setHistory] = useStored<DayRecord[]>("storetally-history-v3", seedHistory); const [customers, setCustomers] = useStored<Customer[]>("storetally-customers-v3", seedCustomers); const [sales, setSales] = useStored<Sale[]>("storetally-sales-v3", seedSales);
+  const [historyOpen, setHistoryOpen] = useState(false); const [saleOpen, setSaleOpen] = useState(false); const [selfiePreview, setSelfiePreview] = useState<string>(); const [happyCustomerPhoto, setHappyCustomerPhoto] = useStored<string | null>("storetally-happy-photo-v3", null); const [selfieTime, setSelfieTime] = useState("9:03am"); const [shelfPreview, setShelfPreview] = useState<string>(); const [itemPreview, setItemPreview] = useState<string>(); const [shelfLoading, setShelfLoading] = useState(false); const [voiceActive, setVoiceActive] = useState(false); const [shelfCounts, setShelfCounts] = useState({ ankara: 6, gown: 12 }); const [selectedSizes, setSelectedSizes] = useState<string[]>(["XL"]); const [itemPrice, setItemPrice] = useState("18000"); const [itemQuantity, setItemQuantity] = useState(1); const [aiName, setAiName] = useState("Royal Blue Palazzo Set"); const [catalogImage, setCatalogImage] = useState<string>(); const [customerSearch, setCustomerSearch] = useState(""); const selfieInput = useRef<HTMLInputElement>(null); const shelfInput = useRef<HTMLInputElement>(null); const itemInput = useRef<HTMLInputElement>(null);
+  const catalogItems = useMemo(() => products.slice(0, 6), [products]); const notifyPosted = (message = "Posted!") => notify(message);
+  const handleFile = (file: File | undefined, setter: (value: string) => void, after?: () => void) => { if (!file) return; setter(URL.createObjectURL(file)); after?.(); };
+  const handleShelf = (file?: File) => handleFile(file, setShelfPreview, () => { setShelfLoading(true); window.setTimeout(() => { setShelfLoading(false); toast.success("Shelf scanned", { description: "AI found 18 boutique pieces across this rack." }); }, 2000); });
+  const handleVoice = () => { setVoiceActive(true); toast("Listening…", { description: "Say quantities like ‘Royal Blue Palazzo 6’." }); window.setTimeout(() => setVoiceActive(false), 1400); };
+  const saveIndividualItem = () => { const price = Number(itemPrice.replace(/[^0-9]/g, "")) || 18000; const product: Product = { id: `product-${Date.now()}`, name: aiName || "Royal Blue Palazzo Set", size: selectedSizes.join(" / ") || "M", price, quantity: itemQuantity, image: itemPreview || imagePool[products.length % imagePool.length], tags: ["Color: Royal Blue", "Fabric: Ankara", "Cut: Palazzo Set"] }; setProducts((list) => [product, ...list]); setItemPreview(undefined); setItemPrice("18000"); setItemQuantity(1); toast.success("Piece saved", { description: `${product.name} added to the Collection.` }); };
+  const saveSale = (sale: Sale, customer: Customer) => { if (sale.happyPhoto) setHappyCustomerPhoto(sale.happyPhoto); setSales((list) => [sale, ...list]); setCustomers((list) => { const existing = list.find((c) => c.phone === customer.phone); return existing ? list.map((c) => c.phone === customer.phone ? { ...c, lastPurchase: customer.lastPurchase, totalSpent: c.totalSpent + customer.totalSpent, itemsBought: [...c.itemsBought, ...customer.itemsBought] } : c) : [customer, ...list]; }); setHistory((list) => list.map((day, index) => index === 0 ? { ...day, sales: [sale, ...day.sales] } : day)); setSaleOpen(false); notify("Sale + customer saved"); };
+  const exportHistory = (rows: DayRecord[]) => { const csv = ["Date,Staff,Check In,Check Out,Item,Quantity,Amount,Customer,Phone,Payment,Variance", ...rows.flatMap((d) => d.sales.map((s) => [d.date, d.staff, d.checkIn, d.checkOut, s.item, s.quantity, s.amount, s.customer, s.phone, s.payment, d.variance].join(",")))].join("\n"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "cj-love-history.csv"; a.click(); toast.success("History exported"); };
+  const drawCatalog = async () => { const canvas = document.createElement("canvas"); canvas.width = 1200; canvas.height = 1200; const ctx = canvas.getContext("2d"); if (!ctx) return; ctx.fillStyle = "#f9f5f0"; ctx.fillRect(0, 0, 1200, 1200); ctx.fillStyle = "#2b2b2b"; ctx.font = "700 48px Arial"; ctx.fillText("CJ LOVE BOUTIQUE", 72, 88); ctx.font = "500 24px Arial"; ctx.fillStyle = "#8c7161"; ctx.fillText("Lokogoma, Abuja  ·  New collection", 72, 126); ctx.fillStyle = "#e07a5f"; ctx.fillRect(72, 152, 1056, 4); await Promise.all(catalogItems.map(async (item, index) => { const x = 72 + (index % 3) * 344; const y = 202 + Math.floor(index / 3) * 454; const image = new Image(); image.crossOrigin = "anonymous"; image.src = item.image; await new Promise<void>((resolve) => { image.onload = () => resolve(); image.onerror = () => resolve(); }); ctx.fillStyle = "#fff"; ctx.fillRect(x, y, 320, 430); ctx.drawImage(image, x, y, 320, 300); ctx.fillStyle = "#2b2b2b"; ctx.font = "700 21px Arial"; ctx.fillText(item.name, x + 18, y + 344); ctx.font = "500 18px Arial"; ctx.fillStyle = "#8c7161"; ctx.fillText(`Size ${item.size}`, x + 18, y + 376); ctx.fillStyle = "#e07a5f"; ctx.font = "700 22px Arial"; ctx.fillText(naira(item.price), x + 18, y + 410); })); ctx.fillStyle = "#8c7161"; ctx.font = "500 20px Arial"; ctx.fillText("DM to hold  ·  Open till 8pm  ·  @cjlovelokogoma", 72, 1136); setCatalogImage(canvas.toDataURL("image/png")); toast.success("Catalog image generated"); };
+  const downloadCatalog = () => { if (!catalogImage) return toast("Generate the catalog image first"); const a = document.createElement("a"); a.href = catalogImage; a.download = "cj-love-catalog.png"; a.click(); };
 
-  const catalogItems = useMemo(() => [...addedItems, ...seedCatalog].slice(0, 6), [addedItems]);
+  const renderToday = () => <div className="tab-content"><div className="page-heading"><div><p className="eyebrow">THURSDAY · OCT 29, 2026</p><h1>Good evening, CJ.</h1><p className="muted">Here’s the proof behind today’s numbers.</p></div><button className="icon-button notification-button" onClick={() => toast("All caught up")}><Bell size={18} /><span /></button></div><div className="store-banner"><div className="store-avatar"><Store size={19} /></div><div className="store-copy"><strong>CJ Love Boutique</strong><span>Lokogoma, Abuja</span></div><div className="open-status"><i /> OPEN</div></div><div className="staff-card"><div className="staff-card-header"><div><p className="eyebrow">STAFF ON DUTY</p><h3>Ada</h3></div><span className="live-pill"><span /> Live</span></div><div className="staff-main"><div className="avatar-photo">{selfiePreview ? <img src={selfiePreview} alt="Ada selfie" /> : <UserRound size={29} />}</div><div className="staff-times"><div><span>CHECKED IN</span><strong>{selfieTime}</strong><small>with selfie</small></div><div className="time-divider" /><div><span>CHECK-OUT</span><strong>8:14pm</strong><small>expected today</small></div></div></div><div className="hours-row"><div><span>Total today</span><strong>11h 11m</strong></div><div className="hours-progress"><div><span>Hours target</span><strong>11h</strong></div><div className="progress-track"><span style={{ width: "100%" }} /></div></div></div><button className="outline-button full-button" onClick={() => selfieInput.current?.click()}><Camera size={17} /> Check In with Selfie <ArrowUpRight size={15} /></button><input ref={selfieInput} className="hidden-input" type="file" accept="image/*" capture="user" onChange={(e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; handleFile(file, setSelfiePreview, () => { setSelfieTime(new Date().toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit" })); toast.success("Selfie check-in logged"); }); }} /></div><div className="metric-grid"><MetricCard label="Sales Today" value={naira(sales.filter((s) => s.date === "2026-10-29").reduce((sum, s) => sum + s.amount, 0))} detail="7 items" icon={<ArrowUpRight size={15} />} tone="success" /><MetricCard label="Cash Variance" value="-₦1,200" detail="Needs Review" icon={<TriangleAlert size={15} />} tone="danger" badge="REVIEW" /><MetricCard label="Items Sold" value="7" detail="Across the Collection" icon={<PackageCheck size={15} />} /><MetricCard label="Hours Open" value="8.5h" detail="of 11h target" icon={<Clock3 size={15} />} /></div><section className="sale-card"><div className="sale-card-icon"><PackageCheck size={18} /></div><div><p className="eyebrow">CARD B · HAPPY CUSTOMER</p><h2>Record Sale + Customer</h2><p>Log the piece, payment, and repeat-customer contact in one flow.</p></div><button className="primary-button" onClick={() => setSaleOpen(true)}>Record Sale <ChevronRight size={15} /></button></section><section className="section-block"><SectionTitle eyebrow="VISUAL ACCOUNTABILITY" title="Today’s proof" action="View history" onAction={() => setHistoryOpen(true)} /><div className="proof-photos"><PhotoPlaceholder label="Morning rack" sublabel="30 pieces · 9:04am" src={imagePool[4]} /><PhotoPlaceholder label="Evening rack" sublabel="24 pieces · 8:02pm" src={imagePool[1]} /></div><div className="ai-callout"><div className="ai-icon"><Sparkles size={15} /></div><div><strong>AI read of today</strong><p>Morning 30 pcs. Evening 24 pcs. Logged sales 4 pcs. <b>Variance: 2 pcs missing + ₦1,200 short.</b> Review Rack B.</p></div><MoreHorizontal size={17} /></div></section><section className="section-block reconciliation-card"><div className="section-title-row"><div><p className="eyebrow">END-OF-DAY RECONCILIATION</p><h2>Where sales landed</h2></div><span className="debt-badge"><Check size={13} /> Debt 0</span></div><div className="stacked-bar"><span className="cash-bar" style={{ width: "60%" }} /><span className="transfer-bar" style={{ width: "30%" }} /><span className="pos-bar" style={{ width: "10%" }} /></div><div className="legend-row"><span><i className="dot cash-dot" />Cash <b>₦45k</b><small>60%</small></span><span><i className="dot transfer-dot" />Transfer <b>₦30k</b><small>30%</small></span><span><i className="dot pos-dot" />POS <b>₦7.5k</b><small>10%</small></span></div></section><button className="primary-button closing-button" onClick={() => notify("Closing proof submitted")}><Camera size={18} /><span>Submit Closing Proof (3 Photos)<small>Cash + Rack + Receipt Book</small></span><ChevronRight size={18} /></button></div>;
 
-  const notifyPosted = (message = "Posted!") => toast.success(message, { description: "Your CJ Love update is ready to share." });
+  const renderInventory = () => <div className="tab-content"><div className="page-heading"><div><p className="eyebrow">STOCK CONTROL</p><h1>Inventory intelligence</h1><p className="muted">80 boutique pieces across CJ Love.</p></div><button className="icon-button" onClick={() => toast("Inventory synced")}><MoreHorizontal size={19} /></button></div><div className="mode-toggle"><button className={captureMode === "shelf" ? "active" : ""} onClick={() => setCaptureMode("shelf")}><ScanLine size={16} /><span>Shelf Snap<small>Fast for many</small></span></button><button className={captureMode === "individual" ? "active" : ""} onClick={() => setCaptureMode("individual")}><ImageIcon size={16} /><span>Individual Snap<small>AI names each piece</small></span></button></div>{captureMode === "shelf" ? <div className="capture-panel"><div className="capture-instruction"><span className="step-number">01</span><div><strong>Stand back and snap the whole rack</strong><p>Fast count for the Collection — use boutique names for every piece.</p></div></div>{shelfPreview ? <div className="capture-preview"><img src={shelfPreview} alt="Shelf preview" /><button className="preview-clear" onClick={() => setShelfPreview(undefined)}><X size={15} /></button>{shelfLoading && <div className="scan-overlay"><ScanLine size={28} /><strong>Reading your boutique shelf…</strong><small>Counting colours, fabrics and cuts</small></div>}{!shelfLoading && <><span className="count-box box-one">6x Royal Blue Palazzo</span><span className="count-box box-two">12x Emerald Maxi</span></>}</div> : <button className="camera-dropzone" onClick={() => shelfInput.current?.click()}><span><Camera size={22} /></span><strong>Snap Shelf / Rack</strong><small>Use camera or upload a photo</small></button>}<input ref={shelfInput} className="hidden-input" type="file" accept="image/*" capture="environment" onChange={(e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; handleShelf(file); }} /><div className="voice-row"><button className={`voice-button ${voiceActive ? "listening" : ""}`} onClick={handleVoice}><Mic size={16} /> {voiceActive ? "Listening…" : "Say quantities"}</button><span>e.g. “Royal Blue Palazzo 6”</span></div><div className="capture-fields"><label>Detected pieces <span>AI editable</span></label><div className="detected-row"><div><span className="swatch ankara-swatch" /><strong>Royal Blue Palazzo Set</strong></div><div className="stepper"><button onClick={() => setShelfCounts((c) => ({ ...c, ankara: Math.max(0, c.ankara - 1) }))}><Minus size={14} /></button><b>{shelfCounts.ankara}</b><button onClick={() => setShelfCounts((c) => ({ ...c, ankara: c.ankara + 1 }))}><Plus size={14} /></button></div></div><div className="detected-row"><div><span className="swatch gown-swatch" /><strong>Emerald Green Maxi Dress</strong></div><div className="stepper"><button onClick={() => setShelfCounts((c) => ({ ...c, gown: Math.max(0, c.gown - 1) }))}><Minus size={14} /></button><b>{shelfCounts.gown}</b><button onClick={() => setShelfCounts((c) => ({ ...c, gown: c.gown + 1 }))}><Plus size={14} /></button></div></div></div></div> : <div className="capture-panel"><div className="capture-instruction"><span className="step-number">01</span><div><strong>Snap each unique design</strong><p>AI naming: Dominant colour + fabric + modern style cut.</p></div></div>{itemPreview ? <div className="capture-preview item-capture"><img src={itemPreview} alt="Item preview" /><button className="preview-clear" onClick={() => setItemPreview(undefined)}><X size={15} /></button><div className="capture-tag"><Sparkles size={13} /> AI analysed</div></div> : <button className="camera-dropzone" onClick={() => itemInput.current?.click()}><span><Camera size={22} /></span><strong>Snap Item</strong><small>AI names boutique-ready pieces</small></button>}<input ref={itemInput} className="hidden-input" type="file" accept="image/*" capture="environment" onChange={(e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; handleFile(file, setItemPreview, () => setAiName("Royal Blue Palazzo Two-Piece Set")); }} /><div className="ai-name-field"><div className="form-label"><span>AI product name</span><b>✨ AI Named</b></div><input value={aiName} onChange={(e) => setAiName(e.target.value)} /><div className="auto-tags"><span>Color: Royal Blue</span><span>Fabric: Ankara</span><span>Cut: Palazzo Set</span></div></div><div className="form-label"><span>Sizes available</span><small>select all that apply</small></div><div className="size-pills">{sizeOptions.map((size) => <button key={size} className={selectedSizes.includes(size) ? "selected" : ""} onClick={() => setSelectedSizes((current) => current.includes(size) ? current.filter((s) => s !== size) : [...current, size])}>{size}</button>)}</div><label className="price-input-label">Price<div className="input-with-action"><span>₦</span><input value={itemPrice} onChange={(e) => setItemPrice(e.target.value)} inputMode="numeric" /><button onClick={handleVoice}><Mic size={16} /></button></div></label><div className="quantity-row"><span>Quantity</span><div className="stepper large"><button onClick={() => setItemQuantity((q) => Math.max(1, q - 1))}><Minus size={15} /></button><b>{itemQuantity}</b><button onClick={() => setItemQuantity((q) => q + 1)}><Plus size={15} /></button></div></div><button className="primary-button full-button" onClick={saveIndividualItem}><Check size={17} /> Save &amp; Snap Next <span className="button-counter">{products.length} pieces in Collection</span></button></div>}<section className="section-block intel-section"><SectionTitle eyebrow="WHAT NEEDS YOUR EYE" title="Inventory signals" action="See all" onAction={() => toast("All inventory signals are below")} /><div className="intel-card danger-intel"><div className="intel-icon"><TriangleAlert size={17} /></div><div className="intel-copy"><div className="intel-head"><strong>Dead stock alert</strong><span>5 items</span></div><p>Sleeping &gt;90 days · <b>₦85k tied</b></p><small>Sell-through <b>12%</b></small></div><ChevronRight size={16} /></div><div className="intel-card purple-intel"><div className="intel-icon"><UsersRound size={17} /></div><div className="intel-copy"><div className="intel-head"><strong>Demand gap</strong><span>XL–3XL</span></div><p><b>68%</b> asked XL–3XL this week. You stock 20%.</p><small>Lost estimate <b>₦150k</b></small></div><ChevronRight size={16} /></div><div className="intel-card best-intel"><div className="best-photo"><img src={imagePool[0]} alt="Royal Blue Palazzo Set" /></div><div className="intel-copy"><div className="intel-head"><strong>Best seller</strong><span className="green-text">Reorder</span></div><p>Royal Blue Palazzo Set</p><small>Sold 8 · Left 2 · <b>Reorder now</b></small></div><ChevronRight size={16} /></div></section><section className="visual-shelf-card"><div className="visual-shelf-copy"><p className="eyebrow">VISUAL SHELF</p><h2>See what’s really there.</h2><p>Rack B was last updated 2 hours ago.</p><button className="text-action" onClick={() => setCaptureMode("shelf")}>Update shelf <ArrowUpRight size={14} /></button></div><div className="mini-shelf"><img src={imagePool[4]} alt="Visual shelf" /><span>24 pcs</span></div></section></div>;
 
-  const handleFile = (file: File | undefined, setter: (value: string) => void, after?: () => void) => {
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    setter(url);
-    after?.();
-  };
+  const filteredCustomers = customers.filter((c) => !customerSearch || `${c.name} ${c.phone} ${c.lastPurchase}`.toLowerCase().includes(customerSearch.toLowerCase()));
+  const renderGrow = () => <div className="tab-content"><div className="page-heading"><div><p className="eyebrow">DIGITAL FOOTPRINT</p><h1>Turn stock into sales</h1><p className="muted">Make today’s Collection work harder for you.</p></div><button className="icon-button" onClick={() => notify("Link copied")}><Send size={17} /></button></div><section className="visibility-card"><div className="score-ring" style={{ background: "conic-gradient(#e07a5f 0 45%, #f0e2d8 45% 100%)" }}><div><strong>45</strong><span>/100</span></div></div><div><p className="eyebrow">YOUR VISIBILITY</p><h2>CJ Love is 45% visible online.</h2><p>Add <b>3 more pieces</b> to reach 80% and show up when customers are ready.</p><div className="visibility-progress"><span style={{ width: "45%" }} /></div></div></section><section className="catalog-card"><div className="section-title-row"><div><p className="eyebrow">MAIN FEATURE</p><h2>WhatsApp Catalog</h2><p className="card-subtitle">From your snaps · Boutique collection</p></div><div className="wa-mark">WA</div></div><div className="catalog-preview">{catalogImage ? <img className="catalog-generated" src={catalogImage} alt="Generated CJ Love catalog" /> : <div className="catalog-grid">{catalogItems.map((item) => <div className="catalog-tile" key={item.id}><img src={item.image} alt={item.name} /><span>{item.name}<b>{naira(item.price)}</b></span></div>)}</div>}</div><div className="catalog-meta"><span><Sparkles size={14} /> {catalogItems.length} products ready</span><span className="future-pill">Business sync · Coming soon</span></div><div className="catalog-actions"><button className="primary-button" onClick={drawCatalog}><WandSparkles size={16} /> {catalogImage ? "Regenerate image" : "Generate Catalog Image"}</button><button className="outline-button" onClick={downloadCatalog}><ArrowDownToLine size={16} /> Download</button></div><div className="share-actions"><button onClick={() => notifyPosted("Posted to WhatsApp Status")}>Post as WhatsApp Status</button><button onClick={() => notifyPosted("Broadcast queued")}>Broadcast to Customers</button><button onClick={() => notifyPosted("Instagram caption copied")}><Instagram size={15} /> Instagram Story</button></div><p className="caption-note">“WUSE II: Only 3 left in XL! DM HOLD - CJ Love”</p></section><section className="happy-status-card">{happyCustomerPhoto ? <img src={happyCustomerPhoto} alt="Happy CJ Love customer" /> : <div className="happy-status-placeholder"><Sparkles size={20} /></div>}<div><p className="eyebrow">AUTO-CREATED STATUS</p><h2>Happy customer story</h2><p>Another happy CJ Love queen! 💃 {products[0]?.name || "New collection piece"} - Wuse II</p><button className="text-action" onClick={() => notify("Happy customer status ready")}>Post to WhatsApp Status <ArrowUpRight size={14} /></button></div></section><section className="customers-card"><SectionTitle eyebrow="CUSTOMERS" title="Your repeat customers" action="Record sale" onAction={() => setSaleOpen(true)} /><div className="history-search customer-search"><Search size={15} /><input value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} placeholder="Search customers by name or phone" /></div>{filteredCustomers.slice(0, 3).map((customer) => <div className="customer-row" key={customer.id}><div className="customer-avatar">{customer.name[0]}</div><div><strong>{customer.name}</strong><p>{customer.phone} · {customer.lastPurchase}</p></div><span>{naira(customer.totalSpent)}</span></div>)}</section><section className="booster-card"><div className="booster-icon"><Megaphone size={19} /></div><div><p className="eyebrow">WALK-IN BOOSTER</p><h2>Give them a reason to visit.</h2><p className="broadcast-copy">New drop at CJ Love Wuse II! First 5 walk-ins today get free styling. Open till 8pm. Tap to view catalog.</p><div className="booster-actions"><button className="primary-button" onClick={() => notifyPosted("Broadcast sent")}>Broadcast WhatsApp</button><button className="outline-button" onClick={() => notifyPosted("Posted to Google Business")}>Post to Google Business</button></div></div></section><section className="ghosted-card"><SectionTitle eyebrow="DON’T LET THEM GO COLD" title="Ghosted customers" />{filteredCustomers.slice(0, 2).map((customer) => <div className="ghosted-row" key={customer.id}><div className="customer-avatar">{customer.name[0]}</div><div><strong>{customer.name}</strong><p>{customer.lastPurchase} · 2 days ago · {customer.phone}</p></div><button className="follow-button" onClick={() => { window.open(`https://wa.me/${customer.phone.replace(/\D/g, "")}?text=${encodeURIComponent(`Hi ${customer.name}, the ${customer.lastPurchase} you asked about is back at CJ Love. Want me to hold it?`)}`, "_blank"); notify("WhatsApp follow-up opened"); }}>Send WhatsApp Follow-up <Send size={14} /></button></div>)}</section></div>;
 
-  const handleSelfie = (file?: File) => {
-    handleFile(file, setSelfiePreview, () => {
-      setSelfieTime(formatTime());
-      toast.success("Selfie captured", { description: `Check-in logged at ${formatTime()}.` });
-    });
-  };
-
-  const handleShelf = (file?: File) => {
-    handleFile(file, setShelfPreview, () => {
-      setShelfLoading(true);
-      window.setTimeout(() => {
-        setShelfLoading(false);
-        toast.success("Shelf scanned", { description: "AI found 18 pieces across this rack." });
-      }, 2000);
-    });
-  };
-
-  const handleVoice = () => {
-    setVoiceActive(true);
-    toast("Listening…", { description: "Say quantities like ‘Blue Ankara 6, Red gown 12’." });
-    window.setTimeout(() => setVoiceActive(false), 1400);
-  };
-
-  const saveIndividualItem = () => {
-    const price = Number(itemPrice.replace(/[^0-9]/g, "")) || 18000;
-    const product: Product = {
-      id: `added-${Date.now()}`,
-      name: selectedSizes.includes("XL") ? "Blue Ankara" : "New CJ Love piece",
-      size: selectedSizes.join(" / ") || "M",
-      price,
-      quantity: itemQuantity,
-      image: itemPreview || imagePool[(addedItems.length + 3) % imagePool.length],
-    };
-    setAddedItems((items) => [product, ...items]);
-    setItemsAdded((count) => count + 1);
-    setCatalogImage(undefined);
-    setItemPreview(undefined);
-    setItemPrice("18000");
-    setItemQuantity(1);
-    toast.success("Item saved", { description: `${product.name} is now in your catalog preview.` });
-  };
-
-  const drawCatalog = async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1200;
-    canvas.height = 1200;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.fillStyle = "#f9f5f0";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#2b2b2b";
-    ctx.font = "700 48px Inter, sans-serif";
-    ctx.fillText("CJ LOVE BOUTIQUE", 72, 88);
-    ctx.fillStyle = "#8c7161";
-    ctx.font = "500 24px Inter, sans-serif";
-    ctx.fillText("Lokogoma, Abuja  ·  New drop this week", 72, 126);
-    ctx.fillStyle = "#e07a5f";
-    ctx.fillRect(72, 152, 1056, 4);
-
-    const cardWidth = 320;
-    const cardHeight = 430;
-    const gap = 24;
-    const startX = 72;
-    const startY = 202;
-    await Promise.all(catalogItems.map(async (item, index) => {
-      const x = startX + (index % 3) * (cardWidth + gap);
-      const y = startY + Math.floor(index / 3) * (cardHeight + gap);
-      ctx.fillStyle = "#ffffff";
-      ctx.shadowColor = "rgba(61, 43, 34, .08)";
-      ctx.shadowBlur = 18;
-      ctx.shadowOffsetY = 8;
-      ctx.fillRect(x, y, cardWidth, cardHeight);
-      ctx.shadowColor = "transparent";
-      const image = new Image();
-      image.crossOrigin = "anonymous";
-      image.src = item.image;
-      try {
-        await new Promise<void>((resolve) => {
-          image.onload = () => resolve();
-          image.onerror = () => resolve();
-        });
-        ctx.drawImage(image, x, y, cardWidth, 300);
-      } catch {
-        ctx.fillStyle = "#e8d9ce";
-        ctx.fillRect(x, y, cardWidth, 300);
-      }
-      ctx.fillStyle = "#2b2b2b";
-      ctx.font = "700 22px Inter, sans-serif";
-      ctx.fillText(item.name, x + 18, y + 344);
-      ctx.fillStyle = "#8c7161";
-      ctx.font = "500 18px Inter, sans-serif";
-      ctx.fillText(`Size ${item.size}`, x + 18, y + 376);
-      ctx.fillStyle = "#e07a5f";
-      ctx.font = "700 22px Inter, sans-serif";
-      ctx.fillText(naira(item.price), x + 18, y + 410);
-    }));
-    ctx.fillStyle = "#8c7161";
-    ctx.font = "500 20px Inter, sans-serif";
-    ctx.fillText("DM to hold  ·  Open till 8pm  ·  @cjlovelokogoma", 72, 1136);
-    setCatalogImage(canvas.toDataURL("image/png"));
-    toast.success("Catalog image generated", { description: "Six products are ready to share." });
-  };
-
-  const downloadCatalog = () => {
-    if (!catalogImage) {
-      toast("Generate the catalog image first", { description: "Your six-product artwork will appear here." });
-      return;
-    }
-    const link = document.createElement("a");
-    link.href = catalogImage;
-    link.download = "cj-love-catalog.png";
-    link.click();
-    toast.success("Image downloaded");
-  };
-
-  const renderToday = () => (
-    <div className="tab-content">
-      <div className="page-heading">
-        <div>
-          <p className="eyebrow">THURSDAY · OCT 29, 2026</p>
-          <h1>Good evening, CJ.</h1>
-          <p className="muted">Here’s the proof behind today’s numbers.</p>
-        </div>
-        <button className="icon-button notification-button" onClick={() => toast("All caught up", { description: "No new store alerts." })}><Bell size={18} /><span /></button>
-      </div>
-
-      <div className="store-banner">
-        <div className="store-avatar"><Store size={19} /></div>
-        <div className="store-copy"><strong>CJ Love Boutique</strong><span>Lokogoma, Abuja</span></div>
-        <div className="open-status"><i /> OPEN</div>
-      </div>
-
-      <div className="staff-card">
-        <div className="staff-card-header"><div><p className="eyebrow">STAFF ON DUTY</p><h3>Ada</h3></div><span className="live-pill"><span /> Live</span></div>
-        <div className="staff-main">
-          <div className="avatar-photo">{selfiePreview ? <img src={selfiePreview} alt="Ada selfie preview" /> : <UserRound size={29} />}</div>
-          <div className="staff-times"><div><span>CHECKED IN</span><strong>{selfieTime}</strong><small>with selfie</small></div><div className="time-divider" /><div><span>CHECK-OUT</span><strong>8:14pm</strong><small>expected today</small></div></div>
-        </div>
-        <div className="hours-row"><div><span>Total today</span><strong>11h 11m</strong></div><div className="hours-progress"><div><span>Hours target</span><strong>11h</strong></div><div className="progress-track"><span style={{ width: "100%" }} /></div></div></div>
-        <button className="outline-button full-button" onClick={() => selfieInput.current?.click()}><Camera size={17} /> Check In with Selfie <ArrowUpRight size={15} /></button>
-        <input ref={selfieInput} className="hidden-input" type="file" accept="image/*" capture="user" onChange={(event) => { const file = event.target.files?.[0]; event.currentTarget.value = ""; handleSelfie(file); }} />
-      </div>
-
-      <div className="metric-grid">
-        <MetricCard label="Sales Today" value="₦87,500" detail="7 items" icon={<ArrowUpRight size={15} />} tone="success" />
-        <MetricCard label="Cash Variance" value="-₦1,200" detail="Needs Review" icon={<TriangleAlert size={15} />} tone="danger" badge="REVIEW" />
-        <MetricCard label="Items Sold" value="7" detail="Across 4 categories" icon={<PackageCheck size={15} />} />
-        <MetricCard label="Hours Open" value="8.5h" detail="of 11h target" icon={<Clock3 size={15} />} />
-      </div>
-
-      <section className="section-block">
-        <SectionTitle eyebrow="VISUAL ACCOUNTABILITY" title="Today’s proof" action="View history" onAction={() => toast("Proof history", { description: "Today is the first proof record in this demo." })} />
-        <div className="proof-photos"><PhotoPlaceholder label="Morning rack" sublabel="30 pieces · 9:04am" src={imagePool[4]} /><PhotoPlaceholder label="Evening rack" sublabel="24 pieces · 8:02pm" src={imagePool[1]} /></div>
-        <div className="ai-callout"><div className="ai-icon"><Sparkles size={15} /></div><div><strong>AI read of today</strong><p>Morning 30 pcs. Evening 24 pcs. Logged sales 4 pcs. <b>Variance: 2 pcs missing + ₦1,200 short.</b> Review Rack B.</p></div><MoreHorizontal size={17} /></div>
-      </section>
-
-      <section className="section-block reconciliation-card">
-        <div className="section-title-row"><div><p className="eyebrow">END-OF-DAY RECONCILIATION</p><h2>Where sales landed</h2></div><span className="debt-badge"><Check size={13} /> Debt 0</span></div>
-        <div className="stacked-bar"><span className="cash-bar" style={{ width: "60%" }} /><span className="transfer-bar" style={{ width: "30%" }} /><span className="pos-bar" style={{ width: "10%" }} /></div>
-        <div className="legend-row"><span><i className="dot cash-dot" />Cash <b>₦45k</b><small>60%</small></span><span><i className="dot transfer-dot" />Transfer <b>₦30k</b><small>30%</small></span><span><i className="dot pos-dot" />POS <b>₦7.5k</b><small>10%</small></span></div>
-      </section>
-      <button className="primary-button closing-button" onClick={() => notifyPosted("Closing proof submitted")}> <Camera size={18} /> <span>Submit Closing Proof (3 Photos)<small>Cash + Rack + Receipt Book</small></span><ChevronRight size={18} /></button>
-    </div>
-  );
-
-  const renderShelfMode = () => (
-    <div className="capture-panel">
-      <div className="capture-instruction"><span className="step-number">01</span><div><strong>Stand back and snap the whole rack</strong><p>Best for restocking many of the same piece quickly.</p></div></div>
-      {shelfPreview ? <div className="capture-preview"><img src={shelfPreview} alt="Shelf preview" /><button className="preview-clear" onClick={() => setShelfPreview(undefined)}><X size={15} /></button>{shelfLoading && <div className="scan-overlay"><ScanLine size={28} /><strong>Reading your shelf…</strong><small>Counting pieces and patterns</small></div>}{!shelfLoading && <><span className="count-box box-one">6x Blue Ankara</span><span className="count-box box-two">12x Red Thrift Gown</span></>}</div> : <button className="camera-dropzone" onClick={() => shelfInput.current?.click()}><span><Camera size={22} /></span><strong>Snap Shelf / Rack</strong><small>Use camera or upload a photo</small></button>}
-      <input ref={shelfInput} className="hidden-input" type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; event.currentTarget.value = ""; handleShelf(file); }} />
-      <div className="voice-row"><button className={`voice-button ${voiceActive ? "listening" : ""}`} onClick={handleVoice}><Mic size={16} /> {voiceActive ? "Listening…" : "Say quantities"}</button><span>e.g. “Blue Ankara 6, Red gown 12”</span></div>
-      <div className="capture-fields"><label>Detected pieces <span>AI editable</span></label><div className="detected-row"><div><span className="swatch ankara-swatch" /><strong>Blue Ankara Set</strong></div><div className="stepper"><button onClick={() => setShelfCounts((c) => ({ ...c, ankara: Math.max(0, c.ankara - 1) }))}><Minus size={14} /></button><b>{shelfCounts.ankara}</b><button onClick={() => setShelfCounts((c) => ({ ...c, ankara: c.ankara + 1 }))}><Plus size={14} /></button></div></div><div className="detected-row"><div><span className="swatch gown-swatch" /><strong>Red Thrift Gown</strong></div><div className="stepper"><button onClick={() => setShelfCounts((c) => ({ ...c, gown: Math.max(0, c.gown - 1) }))}><Minus size={14} /></button><b>{shelfCounts.gown}</b><button onClick={() => setShelfCounts((c) => ({ ...c, gown: c.gown + 1 }))}><Plus size={14} /></button></div></div></div>
-      <label className="price-input-label">Price each?<div className="input-with-action"><span>₦</span><input value={shelfPrice} onChange={(event) => setShelfPrice(event.target.value)} aria-label="Price each" /><button onClick={handleVoice}><Mic size={16} /></button></div></label>
-    </div>
-  );
-
-  const renderIndividualMode = () => (
-    <div className="capture-panel">
-      <div className="capture-instruction"><span className="step-number">01</span><div><strong>Snap each unique design</strong><p>Capture the details customers ask for, one piece at a time.</p></div></div>
-      {itemPreview ? <div className="capture-preview item-capture"><img src={itemPreview} alt="Item preview" /><button className="preview-clear" onClick={() => setItemPreview(undefined)}><X size={15} /></button><div className="capture-tag"><Check size={13} /> Ready to add</div></div> : <button className="camera-dropzone" onClick={() => itemInput.current?.click()}><span><Camera size={22} /></span><strong>Snap Item</strong><small>Use camera or upload a photo</small></button>}
-      <input ref={itemInput} className="hidden-input" type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; event.currentTarget.value = ""; handleFile(file, setItemPreview); }} />
-      <div className="form-label"><span>Sizes available</span><small>select all that apply</small></div><div className="size-pills">{sizeOptions.map((size) => <button key={size} className={selectedSizes.includes(size) ? "selected" : ""} onClick={() => setSelectedSizes((current) => current.includes(size) ? current.filter((s) => s !== size) : [...current, size])}>{size}</button>)}</div>
-      <label className="price-input-label">Price<div className="input-with-action"><span>₦</span><input value={itemPrice} onChange={(event) => setItemPrice(event.target.value)} placeholder="18000" aria-label="Item price" /><button onClick={handleVoice}><Mic size={16} /></button></div></label>
-      <div className="quantity-row"><span>Quantity</span><div className="stepper large"><button onClick={() => setItemQuantity((quantity) => Math.max(1, quantity - 1))}><Minus size={15} /></button><b>{itemQuantity}</b><button onClick={() => setItemQuantity((quantity) => quantity + 1)}><Plus size={15} /></button></div></div>
-      <button className="primary-button full-button" onClick={saveIndividualItem}><Check size={17} /> Save &amp; Snap Next <span className="button-counter">{itemsAdded} items added today</span></button>
-      <div className="added-list"><div className="form-label"><span>Added today</span><small>most recent first</small></div>{addedItems.slice(0, 3).map((item) => <div className="added-item" key={item.id}><img src={item.image} alt={item.name} /><div><strong>{item.name}</strong><span>{item.size} · {naira(item.price)} · Qty {item.quantity}</span></div><Check size={15} /></div>)}</div>
-    </div>
-  );
-
-  const renderInventory = () => (
-    <div className="tab-content">
-      <div className="page-heading"><div><p className="eyebrow">STOCK CONTROL</p><h1>Inventory intelligence</h1><p className="muted">80 items across CJ Love Boutique.</p></div><button className="icon-button" onClick={() => toast("Inventory synced", { description: "Your local shelf count is up to date." })}><MoreHorizontal size={19} /></button></div>
-      <div className="mode-toggle"><button className={captureMode === "shelf" ? "active" : ""} onClick={() => setCaptureMode("shelf")}><ScanLine size={16} /><span>Shelf Snap<small>Fast for many</small></span></button><button className={captureMode === "individual" ? "active" : ""} onClick={() => setCaptureMode("individual")}><ImageIcon size={16} /><span>Individual Snap<small>Unique pieces</small></span></button></div>
-      {captureMode === "shelf" ? renderShelfMode() : renderIndividualMode()}
-      <section className="section-block intel-section"><SectionTitle eyebrow="WHAT NEEDS YOUR EYE" title="Inventory signals" action="See all" onAction={() => toast("All inventory signals", { description: "Dead stock, demand, and best sellers are shown below." })} /><div className="intel-card danger-intel"><div className="intel-icon"><TriangleAlert size={17} /></div><div className="intel-copy"><div className="intel-head"><strong>Dead stock alert</strong><span>5 items</span></div><p>Sleeping &gt;90 days · <b>₦85k tied</b></p><div className="intel-list"><span>Floral Ankara Blue <em>92 days</em></span><span>Green Set <em>78 days</em></span></div><small>Sell-through <b>12%</b></small></div><ChevronRight size={16} /></div><div className="intel-card purple-intel"><div className="intel-icon"><UsersRound size={17} /></div><div className="intel-copy"><div className="intel-head"><strong>Demand gap</strong><span>XL–3XL</span></div><p><b>68%</b> asked XL–3XL this week. You stock 20%.</p><div className="demand-meter"><span style={{ width: "68%" }} /><i style={{ left: "20%" }} /></div><small>Lost estimate <b>₦150k</b></small></div><ChevronRight size={16} /></div><div className="intel-card best-intel"><div className="best-photo"><img src={imagePool[1]} alt="Red Thrift Gown" /></div><div className="intel-copy"><div className="intel-head"><strong>Best seller</strong><span className="green-text">Reorder</span></div><p>Red Thrift Gown</p><small>Sold 8 · Left 2 · <b>Reorder now</b></small></div><ChevronRight size={16} /></div></section>
-      <section className="visual-shelf-card"><div className="visual-shelf-copy"><p className="eyebrow">VISUAL SHELF</p><h2>See what’s really there.</h2><p>Rack B was last updated 2 hours ago.</p><button className="text-action" onClick={() => setCaptureMode("shelf")}>Update shelf <ArrowUpRight size={14} /></button></div><div className="mini-shelf"><img src={imagePool[4]} alt="Visual shelf" /><span>24 pcs</span></div></section>
-    </div>
-  );
-
-  const renderGrow = () => (
-    <div className="tab-content">
-      <div className="page-heading"><div><p className="eyebrow">DIGITAL FOOTPRINT</p><h1>Turn stock into sales</h1><p className="muted">Make today’s rack work harder for you.</p></div><button className="icon-button" onClick={() => notifyPosted("Link copied")}><Send size={17} /></button></div>
-      <section className="visibility-card"><div className="score-ring" style={{ background: "conic-gradient(#e07a5f 0 45%, #f0e2d8 45% 100%)" }}><div><strong>45</strong><span>/100</span></div></div><div><p className="eyebrow">YOUR VISIBILITY</p><h2>CJ Love is 45% visible online.</h2><p>Add <b>3 more items</b> to reach 80% and show up when customers are ready.</p><div className="visibility-progress"><span style={{ width: "45%" }} /></div></div></section>
-      <section className="catalog-card"><div className="section-title-row"><div><p className="eyebrow">MAIN FEATURE</p><h2>WhatsApp Catalog</h2><p className="card-subtitle">From your snaps · Updates instantly</p></div><div className="wa-mark">WA</div></div><div className="catalog-preview">{catalogImage ? <img className="catalog-generated" src={catalogImage} alt="Generated CJ Love catalog" /> : <div className="catalog-grid">{catalogItems.map((item) => <div className="catalog-tile" key={item.id}><img src={item.image} alt={item.name} /><span>{item.name}<b>{naira(item.price)}</b></span></div>)}</div>}</div><div className="catalog-meta"><span><Sparkles size={14} /> {catalogItems.length} products ready</span><span className="future-pill">Business sync · Coming soon</span></div><div className="catalog-actions"><button className="primary-button" onClick={drawCatalog}><WandSparkles size={16} /> {catalogImage ? "Regenerate image" : "Generate Catalog Image"}</button><button className="outline-button" onClick={downloadCatalog}><ArrowDownToLine size={16} /> Download</button></div><div className="share-actions"><button onClick={() => notifyPosted("Posted to WhatsApp Status")}>Post as WhatsApp Status</button><button onClick={() => notifyPosted("Broadcast queued")}>Broadcast to Customers</button><button onClick={() => notifyPosted("Instagram caption copied")}><Instagram size={15} /> Post to Instagram Story</button><button onClick={() => notifyPosted("Closing proof ready")}>Closing proof</button></div><p className="caption-note">“WUSE II: Only 3 left in XL! DM HOLD - CJ Love”</p></section>
-      <section className="booster-card"><div className="booster-icon"><Megaphone size={19} /></div><div><p className="eyebrow">WALK-IN BOOSTER</p><h2>Give them a reason to visit.</h2><p className="broadcast-copy">New drop at CJ Love Wuse II! First 5 walk-ins today get free styling. Open till 8pm. Tap to view catalog.</p><div className="booster-actions"><button className="primary-button" onClick={() => notifyPosted("Broadcast sent")}>Broadcast WhatsApp</button><button className="outline-button" onClick={() => notifyPosted("Posted to Google Business")}>Post to Google Business</button></div></div></section>
-      <section className="ghosted-card"><SectionTitle eyebrow="DON’T LET THEM GO COLD" title="Ghosted customers" /><div className="ghosted-row"><div className="customer-avatar">F</div><div><strong>Funke</strong><p>Asked Blue Ankara XL · 2 days ago</p></div><span className="ghost-label">GHOSTED</span><button className="follow-button" onClick={() => notifyPosted("Follow-up ready")}>Send follow-up <Send size={14} /></button></div></section>
-    </div>
-  );
-
-  return (
-    <main className="storetally-page">
-      <div className="ambient-shape ambient-one" /><div className="ambient-shape ambient-two" />
-      <div className="phone-frame">
-        <div className="phone-topbar"><span className="notch" /><span>9:41</span><span className="topbar-right"><span className="signal" /><span className="wifi" /><span className="battery" /></span></div>
-        <div className="app-screen">
-          <div className="brand-bar"><div className="brand-mark">ST</div><span>StoreTally</span><small>Shop OS</small></div>
-          {activeTab === "today" && renderToday()}
-          {activeTab === "inventory" && renderInventory()}
-          {activeTab === "grow" && renderGrow()}
-        </div>
-        <nav className="bottom-nav"><button className={activeTab === "today" ? "active" : ""} onClick={() => setActiveTab("today")}><Clock3 size={19} /><span>Today</span></button><button className={activeTab === "inventory" ? "active" : ""} onClick={() => setActiveTab("inventory")}><Box size={19} /><span>Inventory</span></button><button className={activeTab === "grow" ? "active" : ""} onClick={() => setActiveTab("grow")}><Megaphone size={19} /><span>Grow</span></button></nav>
-      </div>
-      <p className="footer-note"><span className="footer-dot" /> Your shop in your pocket</p>
-    </main>
-  );
+  return <main className="storetally-page"><div className="ambient-shape ambient-one" /><div className="ambient-shape ambient-two" /><div className="phone-frame"><div className="phone-topbar"><span className="notch" /><span>9:41</span><span className="topbar-right"><span className="signal" /><span className="wifi" /><span className="battery" /></span></div><div className="app-screen"><div className="brand-bar"><div className="brand-mark">ST</div><span>StoreTally</span><small>Shop OS</small></div>{activeTab === "today" && renderToday()}{activeTab === "inventory" && renderInventory()}{activeTab === "grow" && renderGrow()}</div><nav className="bottom-nav"><button className={activeTab === "today" ? "active" : ""} onClick={() => setActiveTab("today")}><Clock3 size={19} /><span>Today</span></button><button className={activeTab === "inventory" ? "active" : ""} onClick={() => setActiveTab("inventory")}><Box size={19} /><span>Inventory</span></button><button className={activeTab === "grow" ? "active" : ""} onClick={() => setActiveTab("grow")}><Megaphone size={19} /><span>Grow</span></button></nav></div><p className="footer-note"><span className="footer-dot" /> Your shop in your pocket</p>{historyOpen && <HistorySheet history={history} onClose={() => setHistoryOpen(false)} onExport={exportHistory} />}{saleOpen && <SaleSheet products={products} onClose={() => setSaleOpen(false)} onSaved={saveSale} />}</main>;
 }

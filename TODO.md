@@ -11,7 +11,7 @@
 
 ## Inventory — capture and intelligence
 - [x] Show “Inventory Intelligence - 80 items” with Shelf Snap Mode / Individual Snap Mode toggle and mode explanations.
-- [x] Shelf mode: snap whole rack, real file preview, 2-second AI loading state, detected Blue Ankara Set and Red Thrift Gown counts with editable +/- controls, spoken-quantity fallback UI, and voice/type price entry.
+- [x] Shelf mode: snap whole rack, real file preview, 2-second AI loading state, detected Royal Blue Palazzo Set and Emerald Green Maxi Dress counts with editable +/- controls, spoken-quantity fallback UI, and voice/type price entry.
 - [x] Individual mode: snap item with uploaded preview, XS–3XL multi-select chips, price field with voice affordance, quantity stepper, “Save & Snap Next”, live daily counter, and a list of added items.
 - [x] Show dead-stock, demand-gap, best-seller/reorder, and visual-shelf intelligence cards with the supplied CJ Love metrics and examples.
 
@@ -23,3 +23,10 @@
 
 ## Local interactions
 - [x] Keep all data in local state with no backend: realistic camera file input/preview, simulated check-in timestamp, shelf AI processing delay, individual-save updates, canvas generation, and toast feedback for non-generation actions.
+
+## StoreTally V3 outcomes
+- [x] Permanent searchable proof history is stored in browser localStorage without auto-deletion; bottom-sheet history includes search by customer/item/date/staff, staff/payment filters, From–To date inputs, newest/oldest sorting, 20-at-a-time loading, proof thumbnails with full-image viewer, View Receipt / Proof, and CSV export.
+- [x] Today includes Card B “Record Sale + Customer” with a three-step item, quantity/payment, and mandatory customer contact flow; phone uses +234 formatting, mock WhatsApp import, consent toggle, happy-customer photo/video capture, face-blur control, and auto-caption context.
+- [x] Saving a sale updates local sales, customer records, item history, and current-day proof data; Grow includes customer search, repeat-customer mini-list, and WhatsApp follow-up links with prefilled messages.
+- [x] Individual Snap uses boutique-only AI naming based on colour + fabric + modern cut, with editable AI name and Color/Fabric/Cut tags; inventory and catalog seed data use modern ready-to-wear language only.
+- [x] Existing Today / Inventory / Grow, selfie, shelf scan, catalog generation, responsive shell, logo treatment, and local-state interactions remain available.
