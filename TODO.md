@@ -21,20 +21,22 @@
 - [x] Generate a canvas catalog image with six products, shop name, phone, names, and prices; support download.
 - [x] Provide mocked WhatsApp Status, customer broadcast, Instagram Story with supplied caption, Google Business, closing-proof, and ghosted-customer follow-up actions with “Posted!” toast feedback; include supplied walk-in booster copy.
 
-## Local interactions
-- [x] Keep all data in local state with no backend: realistic camera file input/preview, simulated check-in timestamp, shelf AI processing delay, individual-save updates, canvas generation, and toast feedback for non-generation actions.
+## Store-scoped interactions
+- [x] Keep the interface responsive with local UI state while persisting inventory, sales, attendance/history, customers, and inquiries to Supabase; retain realistic camera capture, simulated check-in timestamp, shelf AI processing delay, individual-save updates, canvas generation, and toast feedback for non-generation actions.
 
 ## StoreTally V3 outcomes
-- [x] Permanent searchable proof history is stored in browser localStorage without auto-deletion; bottom-sheet history includes search by customer/item/date/staff, staff/payment filters, From–To date inputs, newest/oldest sorting, 20-at-a-time loading, proof thumbnails with full-image viewer, View Receipt / Proof, and CSV export.
+- [x] Permanent searchable proof history is stored in Supabase without auto-deletion; bottom-sheet history includes search by customer/item/date/staff, staff/payment filters, From–To date inputs, newest/oldest sorting, 20-at-a-time loading, proof thumbnails with full-image viewer, View Receipt / Proof, and CSV export.
 - [x] Today includes Card B “Record Sale + Customer” with a three-step item, quantity/payment, and mandatory customer contact flow; phone uses +234 formatting, mock WhatsApp import, consent toggle, happy-customer photo/video capture, face-blur control, and auto-caption context.
 - [x] Saving a sale updates local sales, customer records, item history, and current-day proof data; Grow includes customer search, repeat-customer mini-list, and WhatsApp follow-up links with prefilled messages.
 - [x] Individual Snap uses boutique-only AI naming based on colour + fabric + modern cut, with editable AI name and Color/Fabric/Cut tags; inventory and catalog seed data use modern ready-to-wear language only.
 - [x] Existing Today / Inventory / Grow, selfie, shelf scan, catalog generation, responsive shell, logo treatment, and local-state interactions remain available.
 
 ## StoreTally V2 foundation outcomes
-- [x] First-screen auth gate supports Login and Create Store Account, store name/owner/email/+234 phone/password/location/logo upload, demo owner and staff credentials, current_user/current_store_id session keys, and local store/user records.
-- [x] Store-scoped localStorage keys preserve inventory, sales, attendance/history, customers, inquiries, and happy-customer status per store; owner and staff roles gate tabs, revenue KPIs, and settings.
+- [x] First-screen auth gate supports Supabase Login and Create Store Account, store name/owner/email/+234 phone/password/location/logo upload, pending email confirmation setup, and Supabase profile/store records.
+- [x] Supabase store-scoped tables preserve inventory, sales, attendance/history, customers, and inquiries per store; owner and staff roles gate tabs, revenue KPIs, and settings, with a one-time localStorage import bridge for existing CJ Love records.
 - [x] Store logo/initials branding appears in the app header, store banner, auth preview, settings, and generated Grow catalog; owner settings can change store name and logo.
 - [x] Attendance supports selfie check-in/check-out states, live elapsed timer, checkout hours, side-by-side history selfies, and an automatic 11pm checkout flag.
 - [x] Card B is now Inquiry & Record Sale with Inquiry/Sales tabs, demand-gap inquiry capture, inventory search/category filters, gender session pills, item selection, quantity/payment/customer details, receipt and happy-customer controls, inventory reduction, customer updates, and inquiry storage.
 - [x] Today’s AI read is a compact two-line expandable card with bullets, variance/recommendation context, Copy, and Regenerate actions; history remains a responsive bottom sheet.
+
+- [x] Live check-in/check-out selfies upload to the store-scoped Supabase Storage bucket `storetally-proofs`; owner WhatsApp proof links resolve to durable public image URLs across devices.

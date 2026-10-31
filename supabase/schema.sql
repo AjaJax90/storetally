@@ -154,3 +154,31 @@ create index if not exists sales_store_idx on public.sales(store_id);
 create index if not exists attendance_store_idx on public.attendance(store_id);
 create index if not exists customers_store_idx on public.customers(store_id);
 create index if not exists inquiries_store_idx on public.inquiries(store_id);
+
+insert into storage.buckets (id, name, public)
+values ('storetally-proofs', 'storetally-proofs', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists storetally_proofs_public_read on storage.objects;
+create policy storetally_proofs_public_read on storage.objects
+for select using (bucket_id = 'storetally-proofs');
+
+drop policy if exists storetally_proofs_member_upload on storage.objects;
+create policy storetally_proofs_member_upload on storage.objects
+for insert to authenticated
+with check (
+  bucket_id = 'storetally-proofs'
+  and public.is_store_member((storage.foldername(name))[1])
+);
+
+drop policy if exists storetally_proofs_member_update on storage.objects;
+create policy storetally_proofs_member_update on storage.objects
+for update to authenticated
+using (
+  bucket_id = 'storetally-proofs'
+  and public.is_store_member((storage.foldername(name))[1])
+)
+with check (
+  bucket_id = 'storetally-proofs'
+  and public.is_store_member((storage.foldername(name))[1])
+);

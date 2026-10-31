@@ -127,6 +127,15 @@ export async function updateStore(storeId: string, patch: Partial<CloudStore>) {
   if (error) throw error;
 }
 
+export async function uploadProof(storeId: string, file: File) {
+  const client = requireClient();
+  const path = `${storeId}/${crypto.randomUUID()}.jpg`;
+  const { error } = await client.storage.from("storetally-proofs").upload(path, file, { contentType: "image/jpeg", upsert: false });
+  if (error) throw error;
+  const { data } = client.storage.from("storetally-proofs").getPublicUrl(path);
+  return data.publicUrl;
+}
+
 export async function migrateLegacyRows<T extends { id: string }>(table: string, storeId: string, legacyKey: string) {
   try {
     const raw = localStorage.getItem(legacyKey);
