@@ -40,3 +40,8 @@
 - [x] Today’s AI read is a compact two-line expandable card with bullets, variance/recommendation context, Copy, and Regenerate actions; history remains a responsive bottom sheet.
 
 - [x] Live check-in/check-out selfies upload to the store-scoped Supabase Storage bucket `storetally-proofs`; owner WhatsApp proof links resolve to durable public image URLs across devices.
+
+## Hybrid store location
+- [x] Create Store Account, Settings → Store profile, and Manage account → Add another business use a required free-text “Store Location / Market” field (minimum 3 characters), tappable location suggestion pills, and an optional City/State field with Abuja, Lagos, Onitsha, Kano, Port Harcourt, Ibadan, and Enugu datalist suggestions.
+- [x] Store locations persist as “{store_location}, {city_state}” when City/State is supplied, otherwise as the typed store location; invalid locations show “Enter your shop location”.
+- [x] Header and business switcher show the full saved location with truncation and a tooltip; demo owner and staff records use “Wuse II, Abuja”.
