@@ -2,12 +2,14 @@ create extension if not exists pgcrypto;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
+  email text,
   name text not null,
   gender text not null check (gender in ('female','male','nonbinary')),
   phone text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.profiles add column if not exists email text;
 
 create table if not exists public.stores (
   id text primary key,

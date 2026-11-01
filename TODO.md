@@ -45,3 +45,8 @@
 - [x] Create Store Account, Settings → Store profile, and Manage account → Add another business use a required free-text “Store Location / Market” field (minimum 3 characters), tappable location suggestion pills, and an optional City/State field with Abuja, Lagos, Onitsha, Kano, Port Harcourt, Ibadan, and Enugu datalist suggestions.
 - [x] Store locations persist as “{store_location}, {city_state}” when City/State is supplied, otherwise as the typed store location; invalid locations show “Enter your shop location”.
 - [x] Header and business switcher show the full saved location with truncation and a tooltip; demo owner and staff records use “Wuse II, Abuja”.
+
+## Auth flow and profile auto-create
+- [x] Email confirmation uses `/auth/callback`, exchanges the Supabase code, loads or creates the signed-in user's profile, and routes to `/dashboard` when businesses exist or `/create-store` when none exist.
+- [x] Missing profiles are automatically inserted with the auth user id, email, metadata name or email prefix, gender, and phone; the previous “Your account profile is not ready yet” blocking error is removed.
+- [x] Signup passes `emailRedirectTo` to the callback; create-store supports multiple businesses, free-text location plus city/state, and live-camera-only KYC selfies.

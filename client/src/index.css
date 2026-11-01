@@ -191,3 +191,19 @@ h3 { color: #342a25; font-family: 'Manrope', sans-serif; font-size: 20px; letter
 .business-option span { min-width: 0; }
 .business-location { display: block; max-width: 210px; }
 @media (max-width: 430px) { .brand-location { max-width: 112px; } .business-location { max-width: 175px; } }
+
+.callback-page, .create-store-page { min-height: 100vh; padding: 24px 14px; }
+.callback-card, .create-store-card { width: min(100%, 520px); margin: auto; }
+.callback-card { text-align: center; padding: 42px 26px; }
+.callback-card .brand-mark { margin: 0 auto 18px; }
+.callback-card h1 { margin: 0 0 10px; font-size: 24px; }
+.callback-card p, .auth-intro { color: var(--muted); line-height: 1.5; }
+.create-store-card { display: grid; gap: 14px; }
+.create-store-existing { display: grid; gap: 7px; }
+.create-store-existing .business-option { width: 100%; }
+.kyc-capture { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid #eadbd2; background: #fffaf6; border-radius: 14px; padding: 10px; }
+.kyc-capture > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.kyc-capture img, .kyc-capture > div > span { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; background: #f0e2d8; display: grid; place-items: center; color: var(--terracotta); }
+.kyc-capture strong, .kyc-capture small { display: block; }
+.kyc-capture small { color: var(--muted); margin-top: 3px; }
+.create-store-dashboard { justify-content: center; }

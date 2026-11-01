@@ -6,6 +6,7 @@ import {
   TriangleAlert, UserRound, UsersRound, WandSparkles, X, ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useLocation } from "wouter";
 import { CloudAccount, CloudStore, createBusinessForUser, finishAccountSetup, loadAccount, loadCloudRows, migrateLegacyRows, signInAndLoad, signOut as supabaseSignOut, signUpAccount, supabase, supabaseConfigured, updateStore, uploadProof, upsertCloudRows } from "@/lib/supabase";
 
 type Tab = "today" | "inventory" | "grow";
@@ -65,6 +66,7 @@ function MetricCard({ label, value, detail, icon, tone = "neutral", badge }: { l
 function PhotoPlaceholder({ src, label, sublabel, onClick }: { src?: string; label: string; sublabel?: string; onClick?: () => void }) { return <button className="photo-placeholder" onClick={onClick}>{src ? <img src={src} alt={label} /> : <div className="rack-illustration"><span /><span /><span /><span /><span /></div>}<div className="photo-label"><span>{label}</span>{sublabel && <small>{sublabel}</small>}</div></button>; }
 
 function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesses?: Store[]) => void }) {
+  const [, navigate] = useLocation();
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("owner@cjlove.com");
   const [password, setPassword] = useState("123456");
@@ -80,9 +82,10 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
 
   const completeLogin = (account: CloudAccount) => {
     const active = account.stores[0];
-    if (!active) throw new Error("No business is linked to this account yet.");
+    if (!active) { navigate("/create-store"); return false; }
     const businesses = account.stores.map((store) => appStore(store, account.authUser.email || email));
     onLogin(appUser(account, active), appStore(active, account.authUser.email || email), businesses);
+    return true;
   };
 
   const submit = async () => {
@@ -101,9 +104,9 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
           const pending = JSON.parse(localStorage.getItem("storetally_pending_signup") || "null") as { email?: string; password?: string; name: string; gender: "female" | "male" | "nonbinary"; phone: string; storeName: string; location: string; logoBase64?: string; ownerPhone?: string } | null;
           if (pending && pending.email?.toLowerCase() === email.toLowerCase()) account = await finishAccountSetup(account.authUser, pending);
         }
-        completeLogin(account);
+        const hasBusiness = completeLogin(account);
         localStorage.removeItem("storetally_pending_signup");
-        toast.success("Welcome back", { description: "Your businesses are synced across devices." });
+        if (hasBusiness) toast.success("Welcome back", { description: "Your businesses are synced across devices." });
       } else {
         if (!storeName || !owner || !email || location.trim().length < 3) throw new Error("Enter your shop location");
         if (password.length < 6 || phone.replace(/\D/g, "").length < 7) throw new Error("Complete your store details, including a valid phone number.");

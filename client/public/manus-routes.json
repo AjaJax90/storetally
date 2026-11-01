@@ -1,1 +1,1 @@
-{"routes":[{"path":"/","title":"StoreTally - Shop OS"}]}
+{"routes":[{"path":"/","title":"StoreTally - Shop OS"},{"path":"/dashboard","title":"StoreTally Dashboard"},{"path":"/auth/callback","title":"Confirming email"},{"path":"/create-store","title":"Create Store"}]}

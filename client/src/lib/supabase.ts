@@ -36,14 +36,27 @@ export async function loadAccount(authUser?: SupabaseAuthUser): Promise<CloudAcc
   const user = authUser || (await client.auth.getUser()).data.user;
   if (!user) throw new Error("Your session has expired. Please log in again.");
 
-  const [{ data: profile, error: profileError }, { data: memberships, error: membershipError }] = await Promise.all([
-    client.from("profiles").select("id,name,gender,phone").eq("id", user.id).maybeSingle(),
-    client.from("store_members").select("store_id,role").eq("user_id", user.id),
-  ]);
+  let { data: profile, error: profileError } = await client.from("profiles").select("id,name,gender,phone").eq("id", user.id).maybeSingle();
+  if (!profile && !profileError) {
+    const metadata = user.user_metadata || {};
+    const email = user.email || "";
+    const { data: createdProfile, error: createProfileError } = await client.from("profiles").insert({
+      id: user.id,
+      email,
+      name: metadata.name || email.split("@")[0] || "Store owner",
+      gender: metadata.gender || "nonbinary",
+      phone: metadata.phone || null,
+    }).select("id,name,gender,phone").single();
+    profile = createdProfile;
+    profileError = createProfileError;
+  }
+  const { data: memberships, error: membershipError } = await client.from("store_members").select("store_id,role").eq("user_id", user.id);
+  /*
+   * A newly confirmed account is allowed to have a profile but no business
+   * yet. The create-store route owns that next step, so do not block login.
+   */
   if (profileError) throw profileError;
   if (membershipError) throw membershipError;
-  if (!profile) throw new Error("Your account profile is not ready yet. Finish setup and try again.");
-
   const ids = (memberships || []).map((membership) => membership.store_id);
   const { data: stores, error: storeError } = ids.length
     ? await client.from("stores").select("id,name,location,logo_base64,owner_phone,owner_user_id").in("id", ids)
@@ -52,7 +65,7 @@ export async function loadAccount(authUser?: SupabaseAuthUser): Promise<CloudAcc
 
   return {
     authUser: user,
-    profile: profile as CloudAccount["profile"],
+    profile: (profile || { id: user.id, name: user.email?.split("@")[0] || "Store owner", gender: "nonbinary" }) as CloudAccount["profile"],
     stores: (stores || []).map((store) => ({
       ...store,
       role: memberships?.find((membership) => membership.store_id === store.id)?.role || "staff",
@@ -72,7 +85,7 @@ export async function signUpAccount(input: { email: string; password: string; na
   const { data, error } = await client.auth.signUp({
     email: input.email,
     password: input.password,
-    options: { data: { name: input.name, gender: input.gender, phone: input.phone } },
+    options: { data: { name: input.name, gender: input.gender, phone: input.phone }, emailRedirectTo: `${window.location.origin}/auth/callback` },
   });
   if (error) throw error;
   if (!data.user || !data.session) return { needsEmailConfirmation: true as const };
