@@ -130,7 +130,18 @@ create policy stores_owner_update on public.stores for update using (owner_user_
 drop policy if exists members_self_or_owner_select on public.store_members;
 create policy members_self_or_owner_select on public.store_members for select using (user_id = auth.uid() or public.is_store_owner(store_id));
 drop policy if exists members_owner_insert on public.store_members;
-create policy members_owner_insert on public.store_members for insert with check (public.is_store_owner(store_id));
+create policy members_owner_insert on public.store_members for insert with check (
+  public.is_store_owner(store_id)
+  or (
+    user_id = auth.uid()
+    and role = 'owner'
+    and exists (
+      select 1 from public.stores
+      where stores.id = store_members.store_id
+        and stores.owner_user_id = auth.uid()
+    )
+  )
+);
 drop policy if exists members_owner_update on public.store_members;
 create policy members_owner_update on public.store_members for update using (public.is_store_owner(store_id)) with check (public.is_store_owner(store_id));
 
