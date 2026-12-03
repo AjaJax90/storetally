@@ -56,16 +56,18 @@ function notify(message = "Saved") { toast.success(message, { description: "Your
 function combineLocation(storeLocation: string, cityState: string) { return [storeLocation.trim(), cityState.trim()].filter(Boolean).join(", "); }
 function useStored<T>(key: string, fallback: T) { const [value, setValue] = useState<T>(() => { try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch { return fallback; } }); useEffect(() => { localStorage.setItem(key, JSON.stringify(value)); }, [key, value]); return [value, setValue] as const; }
 
-function useCloudStore<T extends { id: string }>(table: string, storeId: string, fallback: T[], legacyKey: string) { const [value, setValue] = useState<T[]>(fallback); const [loaded, setLoaded] = useState(false); useEffect(() => { let active = true; setLoaded(false); if (!supabaseConfigured || !storeId) { setLoaded(true); return; } (async () => { try { let rows = await loadCloudRows<T>(table, storeId); if (!rows.length) { const migrated = await migrateLegacyRows<T>(table, storeId, legacyKey); if (migrated) rows = await loadCloudRows<T>(table, storeId); } if (active) { setValue(rows.length ? rows : fallback); setLoaded(true); } } catch (error) { console.warn(`Supabase ${table} load failed`, error); if (active) { setValue(fallback); setLoaded(true); } } })(); return () => { active = false; }; }, [table, storeId, legacyKey]); const persist = (next: T[]) => { setValue(next); if (supabaseConfigured && storeId && loaded) void upsertCloudRows(table, storeId, next).catch((error) => console.warn(`Supabase ${table} save failed`, error)); }; const setPersisted = (update: T[] | ((previous: T[]) => T[])) => { const next = typeof update === "function" ? (update as (previous: T[]) => T[])(value) : update; persist(next); }; return [value, setPersisted] as const; }
+function useCloudStore<T extends { id: string }>(table: string, storeId: string, fallback: T[], legacyKey: string, onError?: (source: string, error: unknown) => void) { const [value, setValue] = useState<T[]>(fallback); const [loaded, setLoaded] = useState(false); useEffect(() => { let active = true; setLoaded(false); if (!supabaseConfigured || !storeId) { setLoaded(true); return; } (async () => { try { console.error("StoreTally Supabase query", { source: table, operation: "loadCloudRows", storeId }); let rows = await loadCloudRows<T>(table, storeId); if (!rows.length) { console.error("StoreTally Supabase query", { source: table, operation: "migrateLegacyRows", storeId }); const migrated = await migrateLegacyRows<T>(table, storeId, legacyKey); if (migrated) { console.error("StoreTally Supabase query", { source: table, operation: "reloadCloudRows", storeId }); rows = await loadCloudRows<T>(table, storeId); } } if (active) { setValue(rows.length ? rows : fallback); setLoaded(true); } } catch (error) { console.error(`Supabase ${table} load failed`, error); onError?.(table, error); if (active) { setValue(fallback); setLoaded(true); } } })(); return () => { active = false; }; }, [table, storeId, legacyKey]); const persist = (next: T[]) => { setValue(next); if (supabaseConfigured && storeId && loaded) void upsertCloudRows(table, storeId, next).catch((error) => { console.error(`Supabase ${table} save failed`, error); onError?.(`${table} save`, error); }); }; const setPersisted = (update: T[] | ((previous: T[]) => T[])) => { const next = typeof update === "function" ? (update as (previous: T[]) => T[])(value) : update; persist(next); }; return [value, setPersisted] as const; }
 
-function appUser(account: CloudAccount, store: CloudStore): User { return { id: account.authUser.id, store_id: store.id, name: account.profile.name, gender: account.profile.gender, role: store.role || "staff", email: account.authUser.email || "", password: "" }; }
-function appStore(store: CloudStore, email: string): Store { return { id: store.id, name: store.name, location: store.location, logo_base64: store.logo_base64, owner_phone: store.owner_phone, owner_user_id: store.owner_user_id, owner_email: email, role: store.role }; }
+function appUser(account: CloudAccount, store: CloudStore): User { if (!account.profile?.name) console.error("StoreTally null Supabase field", { source: "profiles", field: "name", value: account.profile?.name }); if (!account.profile?.gender) console.error("StoreTally null Supabase field", { source: "profiles", field: "gender", value: account.profile?.gender }); return { id: account.authUser.id, store_id: store.id, name: account.profile?.name || account.authUser.email?.split("@")[0] || "Store owner", gender: account.profile?.gender || "nonbinary", role: store.role || "staff", email: account.authUser.email || "", password: "" }; }
+function appStore(store: CloudStore, email: string): Store { if (!store.name) console.error("StoreTally null Supabase field", { source: "stores", field: "name", value: store.name }); if (!store.location) console.error("StoreTally null Supabase field", { source: "stores", field: "location", value: store.location }); return { id: store.id, name: store.name || "Unnamed store", location: store.location || "Location not set", logo_base64: store.logo_base64, owner_phone: store.owner_phone, owner_user_id: store.owner_user_id, owner_email: email, role: store.role }; }
 
 function Logo({ store, size = 34 }: { store: Store; size?: number }) { return store.logo_base64 ? <img className="store-logo" style={{ width: size, height: size }} src={store.logo_base64} alt={`${store.name} logo`} /> : <span className="store-logo initials-logo" style={{ width: size, height: size }}>{initials(store.name) || "CL"}</span>; }
 function SectionTitle({ eyebrow, title, action, onAction }: { eyebrow?: string; title: string; action?: string; onAction?: () => void }) { return <div className="section-title-row"><div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h2>{title}</h2></div>{action && <button className="text-action" onClick={onAction}>{action}<ChevronRight size={15} /></button>}</div>; }
 function LocationFields({ location, setLocation, cityState, setCityState, idPrefix }: { location: string; setLocation: (value: string) => void; cityState: string; setCityState: (value: string) => void; idPrefix: string }) { return <div className="location-fields"><label className="auth-label">Store Location / Market<input required minLength={3} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g., Wuse Market, Shop 12, Kubwa, Onitsha Main Market, Yaba" /><span className="location-hint">Type your exact shop, market, or rack location.</span></label><div className="location-pills">{locationSuggestions.map((item) => <button type="button" key={item} onClick={() => setLocation(item)}>{item}</button>)}</div><label className="auth-label">City/State <span className="optional-label">Optional</span><input list={`${idPrefix}-cities`} value={cityState} onChange={(e) => setCityState(e.target.value)} placeholder="e.g., Abuja, Lagos, Onitsha" /><datalist id={`${idPrefix}-cities`}>{citySuggestions.map((item) => <option key={item} value={item} />)}</datalist></label></div>; }
 function MetricCard({ label, value, detail, icon, tone = "neutral", badge }: { label: string; value: string; detail?: string; icon: React.ReactNode; tone?: string; badge?: string }) { return <div className={`metric-card metric-${tone}`}><div className="metric-top"><span className="metric-icon">{icon}</span>{badge && <span className="metric-badge">{badge}</span>}</div><p>{label}</p><strong>{value}</strong>{detail && <small>{detail}</small>}</div>; }
 function PhotoPlaceholder({ src, label, sublabel, onClick }: { src?: string; label: string; sublabel?: string; onClick?: () => void }) { return <button className="photo-placeholder" onClick={onClick}>{src ? <img src={src} alt={label} /> : <div className="rack-illustration"><span /><span /><span /><span /><span /></div>}<div className="photo-label"><span>{label}</span>{sublabel && <small>{sublabel}</small>}</div></button>; }
+
+function DashboardDataError({ message }: { message: string }) { return <main className="auth-page"><section className="auth-card"><div className="brand-mark">ST</div><h1>Dashboard data failed to load</h1><p className="muted">Supabase returned this diagnostic error:</p><pre className="error-detail">{message}</pre><button className="primary-button full-button" onClick={() => window.location.reload()}>Retry dashboard</button></section></main>; }
 
 function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesses?: Store[]) => void }) {
   const [, navigate] = useLocation();
@@ -101,6 +103,7 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
         return;
       }
       if (mode === "login") {
+        console.error("StoreTally Supabase query", { source: "auth", operation: "signInAndLoad" });
         let account = await signInAndLoad(email, password);
         if (!account.stores.length) {
           const pending = JSON.parse(localStorage.getItem("storetally_pending_signup") || "null") as { email?: string; password?: string; name: string; gender: "female" | "male" | "nonbinary"; phone: string; storeName: string; location: string; logoBase64?: string; ownerPhone?: string } | null;
@@ -114,6 +117,7 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
         if (password.length < 6 || phone.replace(/\D/g, "").length < 7) throw new Error("Complete your store details, including a valid phone number.");
         const pending = { email, password, name: owner, gender, phone, storeName, location: combineLocation(location, cityState), logoBase64: logo, ownerPhone: phone };
         localStorage.setItem("storetally_pending_signup", JSON.stringify(pending));
+        console.error("StoreTally Supabase query", { source: "auth", operation: "signUpAccount" });
         const result = await signUpAccount(pending);
         if (result.needsEmailConfirmation) {
           toast.success("Check your email", { description: "Confirm your Supabase account, then log in to finish store setup." });
@@ -125,6 +129,7 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
         }
       }
     } catch (error) {
+      console.error("StoreTally auth query failed", error);
       toast.error(mode === "login" ? "Login failed" : "Account setup failed", { description: error instanceof Error ? error.message : "Please try again." });
     } finally {
       setBusy(false);
@@ -150,13 +155,21 @@ function ActionSheet({ products, store, currentUser, initialTab, onClose, onSale
 
 export default function Home() {
   const [session, setSession] = useStored<{ user: User; store: Store; businesses?: Store[] } | null>("storetally_current_session", null); const [authLoading, setAuthLoading] = useState(supabaseConfigured); const [activeTab, setActiveTab] = useState<Tab>("today"); const [settingsOpen, setSettingsOpen] = useState(false); const [historyOpen, setHistoryOpen] = useState(false); const [actionOpen, setActionOpen] = useState(false); const [actionTabHint, setActionTabHint] = useState<"inquiry" | "sales">("inquiry"); const [expandedAi, setExpandedAi] = useState(false); const [checkInProofLink, setCheckInProofLink] = useState<string>(); const [selfie, setSelfie] = useState<string>(imagePool[2]); const [checkOutSelfie, setCheckOutSelfie] = useState<string>(); const [checkedInAt, setCheckedInAt] = useState("9:03am"); const [isWorking, setIsWorking] = useState(true); const [timerTick, setTimerTick] = useState(Date.now()); const selfieRef = useRef<HTMLInputElement>(null); const checkoutRef = useRef<HTMLInputElement>(null); const videoRef = useRef<HTMLVideoElement>(null); const cameraStreamRef = useRef<MediaStream | null>(null); const [cameraMode, setCameraMode] = useState<"in" | "out">(); const settingsLogoRef = useRef<HTMLInputElement>(null);
-  const storeId = session?.store?.id || demoStore.id; useEffect(() => { if (session?.store) { setProfileLocation(session.store.location); setProfileCity(""); } }, [session?.store?.id]); const [businesses, setBusinesses] = useState<Store[]>(session?.businesses || (session?.store ? [session.store] : [])); const [businessName, setBusinessName] = useState(""); const [businessLocation, setBusinessLocation] = useState("Wuse II"); const [businessCity, setBusinessCity] = useState("Abuja"); const [profileLocation, setProfileLocation] = useState(session?.store?.location || demoStore.location); const [profileCity, setProfileCity] = useState(""); const [products, setProducts] = useCloudStore<Product>("inventory", storeId, storeId === demoStore.id ? boutiqueProducts : [], `storetally-${demoStore.id}-inventory`); const [history, setHistory] = useCloudStore<DayRecord>("attendance", storeId, storeId === demoStore.id ? seedHistory : [], `storetally-${demoStore.id}-history`); const [sales, setSales] = useCloudStore<Sale>("sales", storeId, storeId === demoStore.id ? seedSales : [], `storetally-${demoStore.id}-sales`); const [customers, setCustomers] = useCloudStore<Customer>("customers", storeId, storeId === demoStore.id ? seedCustomers : [], `storetally-${demoStore.id}-customers`); const [inquiries, setInquiries] = useCloudStore<Inquiry>("inquiries", storeId, [], `storetally-${demoStore.id}-inquiries`); const [happyPhoto, setHappyPhoto] = useStored<string | null>(`storetally-${storeId}-happy-photo`, null); const [catalogImage, setCatalogImage] = useState<string>(); const inventoryInputRef = useRef<HTMLInputElement>(null); const [inventoryPhoto, setInventoryPhoto] = useState<string>(); const [inventoryBusy, setInventoryBusy] = useState(false); const [staffMembers, setStaffMembers] = useState<StoreStaff[]>([]); const [selectedStaffId, setSelectedStaffId] = useState<string>(); const [customerSearch, setCustomerSearch] = useState("");
+  const storeId = session?.store?.id || demoStore.id;
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
+  const reportSupabaseError = (source: string, error: unknown) => {
+    const value = error as { message?: string; details?: string; hint?: string; code?: string };
+    const message = [value?.message || String(error), value?.details, value?.hint, value?.code ? `code=${value.code}` : undefined].filter(Boolean).join(" | ");
+    const field = message.match(/(?:column|field) ["']?([A-Za-z0-9_]+)["']?/i)?.[1];
+    console.error("StoreTally Supabase query failed", { source, field: field || null, error, message });
+    setDashboardError(`${source}: ${message}`);
+  }; useEffect(() => { if (session?.store) { setProfileLocation(session.store.location); setProfileCity(""); } }, [session?.store?.id]); const [businesses, setBusinesses] = useState<Store[]>(session?.businesses || (session?.store ? [session.store] : [])); const [businessName, setBusinessName] = useState(""); const [businessLocation, setBusinessLocation] = useState("Wuse II"); const [businessCity, setBusinessCity] = useState("Abuja"); const [profileLocation, setProfileLocation] = useState(session?.store?.location || demoStore.location); const [profileCity, setProfileCity] = useState(""); const [products, setProducts] = useCloudStore<Product>("inventory", storeId, storeId === demoStore.id ? boutiqueProducts : [], `storetally-${demoStore.id}-inventory`, reportSupabaseError); const [history, setHistory] = useCloudStore<DayRecord>("attendance", storeId, storeId === demoStore.id ? seedHistory : [], `storetally-${demoStore.id}-history`, reportSupabaseError); const [sales, setSales] = useCloudStore<Sale>("sales", storeId, storeId === demoStore.id ? seedSales : [], `storetally-${demoStore.id}-sales`, reportSupabaseError); const [customers, setCustomers] = useCloudStore<Customer>("customers", storeId, storeId === demoStore.id ? seedCustomers : [], `storetally-${demoStore.id}-customers`, reportSupabaseError); const [inquiries, setInquiries] = useCloudStore<Inquiry>("inquiries", storeId, [], `storetally-${demoStore.id}-inquiries`, reportSupabaseError); const [happyPhoto, setHappyPhoto] = useStored<string | null>(`storetally-${storeId}-happy-photo`, null); const [catalogImage, setCatalogImage] = useState<string>(); const inventoryInputRef = useRef<HTMLInputElement>(null); const [inventoryPhoto, setInventoryPhoto] = useState<string>(); const [inventoryBusy, setInventoryBusy] = useState(false); const [staffMembers, setStaffMembers] = useState<StoreStaff[]>([]); const [selectedStaffId, setSelectedStaffId] = useState<string>(); const [customerSearch, setCustomerSearch] = useState("");
   useEffect(() => {
     if (!supabaseConfigured || !session?.store) return;
-    void listStaff(session.store.id).then((rows) => {
+    console.error("StoreTally Supabase query", { source: "store_staff", operation: "listStaff", storeId: session.store.id }); void listStaff(session.store.id).then((rows) => {
       setStaffMembers(rows);
       setSelectedStaffId((current) => current || rows.find((row) => row.active)?.id);
-    }).catch((error) => console.error("Staff loading failed", error));
+    }).catch((error) => reportSupabaseError("store_staff", error));
   }, [session?.store?.id]);
 
   useEffect(() => {
@@ -171,6 +184,7 @@ export default function Home() {
         return;
       }
       try {
+        console.error("StoreTally Supabase query", { source: "profiles,store_members,stores", operation: "loadAccount" });
         const account = await loadAccount(data.user);
         const activeStore = account.stores[0];
         if (!activeStore) return;
@@ -178,7 +192,7 @@ export default function Home() {
         setBusinesses(nextBusinesses);
         setSession({ user: appUser(account, activeStore), store: appStore(activeStore, account.authUser.email || ""), businesses: nextBusinesses });
       } catch (error) {
-        console.error("Supabase session restore failed", error);
+        reportSupabaseError("profiles/store_members/stores", error);
       } finally {
         if (active) setAuthLoading(false);
       }
@@ -193,12 +207,13 @@ export default function Home() {
     }
     setAuthLoading(true);
     let active = true;
+    console.error("StoreTally Supabase query", { source: "profiles,store_members,stores", operation: "refreshAccount" });
     void loadAccount().then((account) => {
       if (!active) return;
       const nextBusinesses = account.stores.map((store) => appStore(store, account.authUser.email || session.user?.email || ""));
       setBusinesses(nextBusinesses);
     }).catch((error) => {
-      console.error("Supabase account refresh failed", error);
+      reportSupabaseError("profiles/store_members/stores", error);
       if (active && !session.user?.id?.startsWith("user-")) setSession(null);
     }).finally(() => {
       if (active) setAuthLoading(false);
@@ -207,6 +222,7 @@ export default function Home() {
   }, [session?.user?.id]);
 
   useEffect(() => { const id = window.setInterval(() => { setTimerTick(Date.now()); if (new Date().getHours() >= 23 && isWorking) { setIsWorking(false); setHistory((rows) => rows.map((day, index) => index === 0 ? { ...day, checkOut: "11:00pm", hours: 11, is_auto: true } : day)); } }, 60000); return () => window.clearInterval(id); }, [isWorking]);
+  if (dashboardError) return <DashboardDataError message={dashboardError} />;
   if (authLoading) return <main className="auth-page"><section className="auth-card"><p className="muted">Loading...</p></section></main>;
   const activeSession = session?.user && session?.store ? session : null;
   if (!activeSession) return <AuthScreen onLogin={(user, store, nextBusinesses) => { localStorage.setItem("current_store_id", store.id); setBusinesses(nextBusinesses || [store]); setSession({ user, store, businesses: nextBusinesses || [store] }); }} />;
