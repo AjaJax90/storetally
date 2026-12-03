@@ -17,7 +17,8 @@ export default function AuthCallback() {
       if (code) {
         const { error } = await supabase.auth.exchangeCodeForSession(code);
         if (error) {
-          if (active) setMessage(error.message);
+          console.error("StoreTally auth callback exchange failed", error);
+          if (active) { setMessage(error.message); window.setTimeout(() => navigate("/"), 1200); }
           return;
         }
       }
@@ -37,7 +38,8 @@ export default function AuthCallback() {
         const account = await loadAccount(data.session.user);
         navigate(account.stores.length ? "/dashboard" : "/create-store");
       } catch (error) {
-        if (active) setMessage(error instanceof Error ? error.message : "We could not finish confirming your email.");
+        console.error("StoreTally auth callback completion failed", error);
+        if (active) { setMessage(error instanceof Error ? error.message : "We could not finish confirming your email."); window.setTimeout(() => navigate("/"), 1500); }
       }
     })();
     return () => { active = false; };

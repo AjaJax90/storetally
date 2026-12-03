@@ -18,7 +18,12 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   static getDerivedStateFromError(error: Error): State {
+    console.error("StoreTally runtime error", error);
     return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error("StoreTally component crash", error, info.componentStack);
   }
 
   render() {

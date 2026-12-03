@@ -149,13 +149,68 @@ function ActionSheet({ products, store, currentUser, initialTab, onClose, onSale
 }
 
 export default function Home() {
-  const [session, setSession] = useStored<{ user: User; store: Store; businesses?: Store[] } | null>("storetally_current_session", null); const [activeTab, setActiveTab] = useState<Tab>("today"); const [settingsOpen, setSettingsOpen] = useState(false); const [historyOpen, setHistoryOpen] = useState(false); const [actionOpen, setActionOpen] = useState(false); const [actionTabHint, setActionTabHint] = useState<"inquiry" | "sales">("inquiry"); const [expandedAi, setExpandedAi] = useState(false); const [checkInProofLink, setCheckInProofLink] = useState<string>(); const [selfie, setSelfie] = useState<string>(imagePool[2]); const [checkOutSelfie, setCheckOutSelfie] = useState<string>(); const [checkedInAt, setCheckedInAt] = useState("9:03am"); const [isWorking, setIsWorking] = useState(true); const [timerTick, setTimerTick] = useState(Date.now()); const selfieRef = useRef<HTMLInputElement>(null); const checkoutRef = useRef<HTMLInputElement>(null); const videoRef = useRef<HTMLVideoElement>(null); const cameraStreamRef = useRef<MediaStream | null>(null); const [cameraMode, setCameraMode] = useState<"in" | "out">(); const settingsLogoRef = useRef<HTMLInputElement>(null);
-  const storeId = session?.store.id || demoStore.id; useEffect(() => { if (session?.store) { setProfileLocation(session.store.location); setProfileCity(""); } }, [session?.store.id]); const [businesses, setBusinesses] = useState<Store[]>(session?.businesses || (session ? [session.store] : [])); const [businessName, setBusinessName] = useState(""); const [businessLocation, setBusinessLocation] = useState("Wuse II"); const [businessCity, setBusinessCity] = useState("Abuja"); const [profileLocation, setProfileLocation] = useState(session?.store.location || demoStore.location); const [profileCity, setProfileCity] = useState(""); const [products, setProducts] = useCloudStore<Product>("inventory", storeId, storeId === demoStore.id ? boutiqueProducts : [], `storetally-${demoStore.id}-inventory`); const [history, setHistory] = useCloudStore<DayRecord>("attendance", storeId, storeId === demoStore.id ? seedHistory : [], `storetally-${demoStore.id}-history`); const [sales, setSales] = useCloudStore<Sale>("sales", storeId, storeId === demoStore.id ? seedSales : [], `storetally-${demoStore.id}-sales`); const [customers, setCustomers] = useCloudStore<Customer>("customers", storeId, storeId === demoStore.id ? seedCustomers : [], `storetally-${demoStore.id}-customers`); const [inquiries, setInquiries] = useCloudStore<Inquiry>("inquiries", storeId, [], `storetally-${demoStore.id}-inquiries`); const [happyPhoto, setHappyPhoto] = useStored<string | null>(`storetally-${storeId}-happy-photo`, null); const [catalogImage, setCatalogImage] = useState<string>(); const inventoryInputRef = useRef<HTMLInputElement>(null); const [inventoryPhoto, setInventoryPhoto] = useState<string>(); const [inventoryBusy, setInventoryBusy] = useState(false); const [staffMembers, setStaffMembers] = useState<StoreStaff[]>([]); const [selectedStaffId, setSelectedStaffId] = useState<string>(); const [customerSearch, setCustomerSearch] = useState("");
-  useEffect(() => { if (!supabaseConfigured || !session) return; void listStaff(session.store.id).then((rows) => { setStaffMembers(rows); setSelectedStaffId((current) => current || rows.find((row) => row.active)?.id); }).catch(() => undefined); }, [session?.store.id]); useEffect(() => { if (!supabaseConfigured || session || !supabase) return; let active = true; void supabase.auth.getUser().then(async ({ data }) => { if (!active || !data.user) return; try { const account = await loadAccount(data.user); const activeStore = account.stores[0]; if (!activeStore) return; const nextBusinesses = account.stores.map((store) => appStore(store, account.authUser.email || "")); setBusinesses(nextBusinesses); setSession({ user: appUser(account, activeStore), store: appStore(activeStore, account.authUser.email || ""), businesses: nextBusinesses }); } catch (error) { console.warn("Supabase session restore failed", error); } }); return () => { active = false; }; }, [session?.user.id]);
-  useEffect(() => { if (!supabaseConfigured || !session) return; let active = true; void loadAccount().then((account) => { if (!active) return; const nextBusinesses = account.stores.map((store) => appStore(store, account.authUser.email || session.user.email)); setBusinesses(nextBusinesses); }).catch(() => { if (active && !session.user.id.startsWith("user-")) setSession(null); }); return () => { active = false; }; }, [session?.user.id]);
+  const [session, setSession] = useStored<{ user: User; store: Store; businesses?: Store[] } | null>("storetally_current_session", null); const [authLoading, setAuthLoading] = useState(supabaseConfigured); const [activeTab, setActiveTab] = useState<Tab>("today"); const [settingsOpen, setSettingsOpen] = useState(false); const [historyOpen, setHistoryOpen] = useState(false); const [actionOpen, setActionOpen] = useState(false); const [actionTabHint, setActionTabHint] = useState<"inquiry" | "sales">("inquiry"); const [expandedAi, setExpandedAi] = useState(false); const [checkInProofLink, setCheckInProofLink] = useState<string>(); const [selfie, setSelfie] = useState<string>(imagePool[2]); const [checkOutSelfie, setCheckOutSelfie] = useState<string>(); const [checkedInAt, setCheckedInAt] = useState("9:03am"); const [isWorking, setIsWorking] = useState(true); const [timerTick, setTimerTick] = useState(Date.now()); const selfieRef = useRef<HTMLInputElement>(null); const checkoutRef = useRef<HTMLInputElement>(null); const videoRef = useRef<HTMLVideoElement>(null); const cameraStreamRef = useRef<MediaStream | null>(null); const [cameraMode, setCameraMode] = useState<"in" | "out">(); const settingsLogoRef = useRef<HTMLInputElement>(null);
+  const storeId = session?.store?.id || demoStore.id; useEffect(() => { if (session?.store) { setProfileLocation(session.store.location); setProfileCity(""); } }, [session?.store?.id]); const [businesses, setBusinesses] = useState<Store[]>(session?.businesses || (session?.store ? [session.store] : [])); const [businessName, setBusinessName] = useState(""); const [businessLocation, setBusinessLocation] = useState("Wuse II"); const [businessCity, setBusinessCity] = useState("Abuja"); const [profileLocation, setProfileLocation] = useState(session?.store?.location || demoStore.location); const [profileCity, setProfileCity] = useState(""); const [products, setProducts] = useCloudStore<Product>("inventory", storeId, storeId === demoStore.id ? boutiqueProducts : [], `storetally-${demoStore.id}-inventory`); const [history, setHistory] = useCloudStore<DayRecord>("attendance", storeId, storeId === demoStore.id ? seedHistory : [], `storetally-${demoStore.id}-history`); const [sales, setSales] = useCloudStore<Sale>("sales", storeId, storeId === demoStore.id ? seedSales : [], `storetally-${demoStore.id}-sales`); const [customers, setCustomers] = useCloudStore<Customer>("customers", storeId, storeId === demoStore.id ? seedCustomers : [], `storetally-${demoStore.id}-customers`); const [inquiries, setInquiries] = useCloudStore<Inquiry>("inquiries", storeId, [], `storetally-${demoStore.id}-inquiries`); const [happyPhoto, setHappyPhoto] = useStored<string | null>(`storetally-${storeId}-happy-photo`, null); const [catalogImage, setCatalogImage] = useState<string>(); const inventoryInputRef = useRef<HTMLInputElement>(null); const [inventoryPhoto, setInventoryPhoto] = useState<string>(); const [inventoryBusy, setInventoryBusy] = useState(false); const [staffMembers, setStaffMembers] = useState<StoreStaff[]>([]); const [selectedStaffId, setSelectedStaffId] = useState<string>(); const [customerSearch, setCustomerSearch] = useState("");
+  useEffect(() => {
+    if (!supabaseConfigured || !session?.store) return;
+    void listStaff(session.store.id).then((rows) => {
+      setStaffMembers(rows);
+      setSelectedStaffId((current) => current || rows.find((row) => row.active)?.id);
+    }).catch((error) => console.error("Staff loading failed", error));
+  }, [session?.store?.id]);
+
+  useEffect(() => {
+    if (!supabaseConfigured || session || !supabase) {
+      setAuthLoading(false);
+      return;
+    }
+    let active = true;
+    void supabase.auth.getUser().then(async ({ data }) => {
+      if (!active || !data.user) {
+        if (active) setAuthLoading(false);
+        return;
+      }
+      try {
+        const account = await loadAccount(data.user);
+        const activeStore = account.stores[0];
+        if (!activeStore) return;
+        const nextBusinesses = account.stores.map((store) => appStore(store, account.authUser.email || ""));
+        setBusinesses(nextBusinesses);
+        setSession({ user: appUser(account, activeStore), store: appStore(activeStore, account.authUser.email || ""), businesses: nextBusinesses });
+      } catch (error) {
+        console.error("Supabase session restore failed", error);
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    });
+    return () => { active = false; };
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    if (!supabaseConfigured || !session?.user || !session?.store) {
+      setAuthLoading(false);
+      return;
+    }
+    setAuthLoading(true);
+    let active = true;
+    void loadAccount().then((account) => {
+      if (!active) return;
+      const nextBusinesses = account.stores.map((store) => appStore(store, account.authUser.email || session.user?.email || ""));
+      setBusinesses(nextBusinesses);
+    }).catch((error) => {
+      console.error("Supabase account refresh failed", error);
+      if (active && !session.user?.id?.startsWith("user-")) setSession(null);
+    }).finally(() => {
+      if (active) setAuthLoading(false);
+    });
+    return () => { active = false; };
+  }, [session?.user?.id]);
+
   useEffect(() => { const id = window.setInterval(() => { setTimerTick(Date.now()); if (new Date().getHours() >= 23 && isWorking) { setIsWorking(false); setHistory((rows) => rows.map((day, index) => index === 0 ? { ...day, checkOut: "11:00pm", hours: 11, is_auto: true } : day)); } }, 60000); return () => window.clearInterval(id); }, [isWorking]);
-  if (!session) return <AuthScreen onLogin={(user, store, nextBusinesses) => { localStorage.setItem("current_store_id", store.id); setBusinesses(nextBusinesses || [store]); setSession({ user, store, businesses: nextBusinesses || [store] }); }} />;
-  const { user, store } = session; const canGrow = user.role === "owner"; const elapsed = Math.max(0, (timerTick - new Date(`2026-10-29 ${checkedInAt}`).getTime()) / 3600000); const elapsedLabel = `${Math.floor(elapsed)}h ${Math.floor((elapsed % 1) * 60)}m`;
+  if (authLoading) return <main className="auth-page"><section className="auth-card"><p className="muted">Loading...</p></section></main>;
+  const activeSession = session?.user && session?.store ? session : null;
+  if (!activeSession) return <AuthScreen onLogin={(user, store, nextBusinesses) => { localStorage.setItem("current_store_id", store.id); setBusinesses(nextBusinesses || [store]); setSession({ user, store, businesses: nextBusinesses || [store] }); }} />;
+  const { user, store } = activeSession; const canGrow = user.role === "owner"; const elapsed = Math.max(0, (timerTick - new Date(`2026-10-29 ${checkedInAt}`).getTime()) / 3600000); const elapsedLabel = `${Math.floor(elapsed)}h ${Math.floor((elapsed % 1) * 60)}m`;
   const handleAttendance = async (file?: File, type: "in" | "out" = "in") => { if (!file) return; let url = URL.createObjectURL(file); if (supabaseConfigured) { try { url = await uploadProof(store.id, file); } catch (error) { console.warn("Proof upload failed; keeping this proof local", error); toast.error("Proof upload failed", { description: "The check-in is still visible on this device." }); } } if (supabaseConfigured && selectedStaffId) { try { const today = new Date().toISOString().slice(0, 10); const existing = await supabase!.from("attendance_records").select("check_in_at,check_out_at").eq("store_id", store.id).eq("staff_id", selectedStaffId).eq("work_date", today).maybeSingle(); const current = existing.data as { check_in_at?: string; check_out_at?: string } | null; await upsertAttendanceRecord({ store_id: store.id, staff_id: selectedStaffId, work_date: today, check_in_at: type === "in" ? new Date().toISOString() : current?.check_in_at || null, check_out_at: type === "out" ? new Date().toISOString() : current?.check_out_at || null, status: type === "out" ? "checked_out" : "present", ...(type === "in" ? { check_in_proof_path: url } : { check_out_proof_path: url }) }); } catch (error) { console.warn("Normalized attendance save failed", error); } } if (type === "in") { setSelfie(url); setCheckedInAt(nowTime()); setIsWorking(true); setCheckInProofLink(url); toast.success("Check-in saved", { description: "Live selfie uploaded for the owner." }); } else { setCheckOutSelfie(url); setIsWorking(false); const hours = Math.max(0, elapsed); setHistory((rows) => rows.map((day, index) => index === 0 ? { ...day, checkOut: nowTime(), checkOutSelfie: url, hours } : day)); toast.success("Check-out saved", { description: `${hours.toFixed(1)} hours logged.` }); } };
   const openLiveCamera = async (mode: "in" | "out") => { if (!navigator.mediaDevices?.getUserMedia) return toast.error("Live camera is unavailable", { description: "Open this on a phone or camera-enabled browser." }); try { const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false }); cameraStreamRef.current = stream; setCameraMode(mode); window.setTimeout(() => { if (videoRef.current) { videoRef.current.srcObject = stream; void videoRef.current.play(); } }, 0); } catch { toast.error("Camera permission needed", { description: "Allow camera access to capture a live employee selfie." }); } };
   const closeLiveCamera = () => { cameraStreamRef.current?.getTracks().forEach((track) => track.stop()); cameraStreamRef.current = null; setCameraMode(undefined); };
