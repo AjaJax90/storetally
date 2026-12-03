@@ -1,0 +1,14 @@
+import { useEffect, useState } from "react";
+import { Camera, Clock3, LogOut, Package, ShoppingBag } from "lucide-react";
+import { loadAccount, listStaff, signOut, supabase, type StoreStaff } from "@/lib/supabase";
+import { useLocation } from "wouter";
+
+export default function StaffDashboard() {
+  const [, navigate] = useLocation(); const [person, setPerson] = useState<StoreStaff>(); const [name, setName] = useState("Staff"); const [status, setStatus] = useState<"loading" | "pending" | "approved" | "signed-out">("loading");
+  useEffect(() => { void (async () => { try { if (!supabase) return setStatus("signed-out"); const user = (await supabase.auth.getUser()).data.user; if (!user) return navigate("/"); const account = await loadAccount(user); setName(account.profile.name); const matches = (await Promise.all(account.stores.map((store) => listStaff(store.id)))).flat().filter((staff) => staff.auth_user_id === user.id); if (matches[0]?.active) { setPerson(matches[0]); setStatus("approved"); } else { setStatus("pending"); } } catch { setStatus("pending"); } })(); }, [navigate]);
+  const exit = async () => { await signOut(); navigate("/"); };
+  if (status === "loading") return <main className="auth-page"><section className="auth-card"><p className="muted">Loading staff access…</p></section></main>;
+  if (status === "signed-out") return <main className="auth-page"><section className="auth-card"><p className="muted">Please log in with your staff account.</p></section></main>;
+  if (status === "pending") return <main className="auth-page"><section className="auth-card"><div className="auth-brand"><div className="brand-mark">ST</div><div><strong>Application pending</strong><span>Hi {name}</span></div></div><p className="auth-intro">Your business owner has not approved your staff access yet. This page will be available after approval.</p><button className="outline-button full-button" onClick={exit}><LogOut size={15} /> Sign out</button></section></main>;
+  return <main className="auth-page"><section className="auth-card staff-dashboard-card"><div className="auth-brand"><div className="brand-mark">ST</div><div><strong>Staff dashboard</strong><span>{person?.name} · {person?.staff_code}</span></div><button className="icon-button" onClick={exit}><LogOut size={16} /></button></div><p className="auth-intro">Operational tools for your assigned business only.</p><div className="staff-action-grid"><button className="primary-button" onClick={() => navigate("/dashboard")}><ShoppingBag size={17} /> Add Sale</button><button className="primary-button" onClick={() => navigate("/dashboard")}><Camera size={17} /> Clock In / Out</button><button className="outline-button" onClick={() => navigate("/dashboard")}><Package size={17} /> View Inventory</button><button className="outline-button" onClick={() => navigate("/dashboard")}><Clock3 size={17} /> My Attendance</button></div></section></main>;
+}

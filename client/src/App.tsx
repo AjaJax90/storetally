@@ -7,6 +7,9 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import AuthCallback from "./pages/AuthCallback";
 import CreateStore from "./pages/CreateStore";
+import JoinBusiness from "./pages/JoinBusiness";
+import StaffApprovals from "./pages/StaffApprovals";
+import StaffDashboard from "./pages/StaffDashboard";
 
 function Router() {
   // make sure to consider if you need authentication for certain routes
@@ -16,6 +19,9 @@ function Router() {
       <Route path={"/dashboard"} component={Home} />
       <Route path={"/auth/callback"} component={AuthCallback} />
       <Route path={"/create-store"} component={CreateStore} />
+      <Route path={"/join"} component={JoinBusiness} />
+      <Route path={"/dashboard/staff-approvals"} component={StaffApprovals} />
+      <Route path={"/staff-dashboard"} component={StaffDashboard} />
       <Route path={"/404"} component={NotFound} />
       {/* Final fallback route */}
       <Route component={NotFound} />

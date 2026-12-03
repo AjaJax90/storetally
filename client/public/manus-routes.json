@@ -1,1 +1,1 @@
-{"routes":[{"path":"/","title":"StoreTally - Shop OS"},{"path":"/dashboard","title":"StoreTally Dashboard"},{"path":"/auth/callback","title":"Confirming email"},{"path":"/create-store","title":"Create Store"}]}
+{"routes":[{"path":"/","title":"StoreTally - Shop OS"},{"path":"/dashboard","title":"StoreTally Dashboard"},{"path":"/auth/callback","title":"Confirming email"},{"path":"/create-store","title":"Create Store"},{"path":"/join","title":"Join Business"},{"path":"/dashboard/staff-approvals","title":"Staff Approvals"},{"path":"/staff-dashboard","title":"Staff Dashboard"}]}
