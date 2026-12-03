@@ -18,13 +18,14 @@ export default function AuthCallback() {
         const { error } = await supabase.auth.exchangeCodeForSession(code);
         if (error) {
           console.error("StoreTally auth callback exchange failed", error);
-          if (active) { setMessage(error.message); window.setTimeout(() => navigate("/"), 1200); }
+          if (active) { setMessage(error.message); window.setTimeout(() => navigate(`/?auth_error=${encodeURIComponent(error.message)}`), 1200); }
           return;
         }
       }
       const { data } = await supabase.auth.getSession();
       if (!data.session) {
-        if (active) setMessage("Confirmation link expired. Please log in again.");
+        console.error("StoreTally STEP", "AuthCallback:noSession", { message: "Confirmation link expired. Please log in again." });
+        if (active) { setMessage("Confirmation link expired. Please log in again."); window.setTimeout(() => navigate("/?auth_error=Confirmation%20link%20expired"), 1200); }
         return;
       }
       try {
@@ -39,7 +40,7 @@ export default function AuthCallback() {
         navigate(account.stores.length ? "/dashboard" : "/create-store");
       } catch (error) {
         console.error("StoreTally auth callback completion failed", error);
-        if (active) { setMessage(error instanceof Error ? error.message : "We could not finish confirming your email."); window.setTimeout(() => navigate("/"), 1500); }
+        if (active) { setMessage(error instanceof Error ? error.message : "We could not finish confirming your email."); window.setTimeout(() => navigate(`/?auth_error=${encodeURIComponent(error instanceof Error ? error.message : "callback failed")}`), 1500); }
       }
     })();
     return () => { active = false; };
