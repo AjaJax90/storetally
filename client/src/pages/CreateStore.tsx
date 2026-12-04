@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Check, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { createBusinessForUser, loadAccount, supabase, supabaseConfigured, type CloudAccount, type CloudStore } from "@/lib/supabase";
+import { createBusinessForUser, getStaffApplicationForUser, loadAccount, supabase, supabaseConfigured, type CloudAccount, type CloudStore } from "@/lib/supabase";
 import LiveCameraCapture from "@/components/LiveCameraCapture";
 import { useLocation } from "wouter";
 
@@ -25,7 +25,22 @@ export default function CreateStore() {
 
   useEffect(() => {
     if (!supabaseConfigured || !supabase) { navigate("/"); return; }
-    void loadAccount().then((next) => { setAccount(next); setStores(next.stores); setPhone(next.profile.phone || ""); }).catch(() => navigate("/"));
+    void loadAccount().then(async (next) => {
+      if (!next.stores.some((store) => store.role === "owner") && next.stores.some((store) => store.role === "staff")) {
+        navigate("/dashboard/staff");
+        return;
+      }
+      if (!next.stores.length) {
+        const application = await getStaffApplicationForUser(next.authUser.id);
+        if (application || next.authUser.user_metadata?.staffRole) {
+          navigate("/?staff_pending=1");
+          return;
+        }
+      }
+      setAccount(next);
+      setStores(next.stores);
+      setPhone(next.profile.phone || "");
+    }).catch(() => navigate("/"));
     return () => streamRef.current?.getTracks().forEach((track) => track.stop());
   }, [navigate]);
 

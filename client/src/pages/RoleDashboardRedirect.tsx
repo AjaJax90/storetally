@@ -18,9 +18,11 @@ export default function RoleDashboardRedirect() {
         const { data } = await supabase.auth.getUser();
         if (!data.user) return navigate("/");
         const account = await loadAccount(data.user);
-        const store = account.stores.find((item) => item.role) || account.stores[0];
+        const store = account.stores.find((item) => item.role === "owner")
+          || account.stores.find((item) => item.role === "staff")
+          || account.stores[0];
         if (!active) return;
-        navigate(store?.role === "staff" ? "/dashboard/staff" : "/dashboard/owner");
+        navigate(store ? (store.role === "staff" ? "/dashboard/staff" : "/dashboard/owner") : "/");
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : "Could not determine dashboard access.");
       }

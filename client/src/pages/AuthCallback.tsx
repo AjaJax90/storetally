@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import { createStaffApplication, loadAccount, supabase, supabaseConfigured } from "@/lib/supabase";
+import { createStaffApplication, getStaffApplicationForUser, loadAccount, supabase, supabaseConfigured } from "@/lib/supabase";
 
 export default function AuthCallback() {
   const [, navigate] = useLocation();
@@ -33,11 +33,16 @@ export default function AuthCallback() {
         if (pendingStaff?.storeId && data.session.user) {
           await createStaffApplication({ store_id: pendingStaff.storeId, auth_user_id: data.session.user.id, name: pendingStaff.name || data.session.user.email?.split("@")[0] || "Staff", email: pendingStaff.email || data.session.user.email || "", phone: pendingStaff.phone || null });
           localStorage.removeItem("storetally_pending_staff_application");
-          navigate("/staff-dashboard");
+          navigate("/?staff_pending=1");
           return;
         }
         const account = await loadAccount(data.session.user);
-        navigate(account.stores.length ? "/dashboard" : "/create-store");
+        if (account.stores.length) {
+          navigate("/dashboard");
+          return;
+        }
+        const application = await getStaffApplicationForUser(data.session.user.id);
+        navigate(application || data.session.user.user_metadata?.staffRole ? "/?staff_pending=1" : "/create-store");
       } catch (error) {
         console.error("StoreTally auth callback completion failed", error);
         if (active) { setMessage(error instanceof Error ? error.message : "We could not finish confirming your email."); window.setTimeout(() => navigate(`/?auth_error=${encodeURIComponent(error instanceof Error ? error.message : "callback failed")}`), 1500); }

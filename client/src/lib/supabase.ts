@@ -29,7 +29,12 @@ export async function loadAccount(authUser?: SupabaseAuthUser): Promise<CloudAcc
     profileError = result.error;
     console.error("StoreTally STEP", "loadAccount:profileInsert", { userId: user.id, hasProfile: Boolean(profile), error: profileError || null });
   }
-  const { data: memberships, error: membershipError } = await client.from("store_members").select("store_id,role").eq("user_id", user.id);
+  let { data: memberships, error: membershipError } = await client.from("store_members").select("store_id,role").eq("user_id", user.id);
+  if (!memberships?.length && user.user_metadata?.staffRole) {
+    const staffResult = await client.from("store_staff").select("store_id").eq("auth_user_id", user.id).eq("active", true);
+    if (staffResult.error) throw staffResult.error;
+    memberships = (staffResult.data || []).map((row) => ({ store_id: row.store_id, role: "staff" }));
+  }
   console.error("StoreTally STEP", "loadAccount:store_members", { userId: user.id, count: memberships?.length || 0, error: membershipError || null });
   if (profileError) throw profileError;
   if (membershipError) throw membershipError;

@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { useLocation } from "wouter";
 import LiveCameraCapture from "@/components/LiveCameraCapture";
 import StaffReportsPanel from "@/components/StaffReportsPanel";
-import { CloudAccount, CloudStore, createBusinessForUser, finishAccountSetup, listStaff, listStaffApplications, loadAccount, loadCloudRows, migrateLegacyRows, signInAndLoad, signOut as supabaseSignOut, signUpAccount, supabase, supabaseConfigured, updateStore, uploadProof, upsertAttendanceRecord, upsertCloudRows, type StoreStaff } from "@/lib/supabase";
+import { CloudAccount, CloudStore, createBusinessForUser, finishAccountSetup, getStaffApplicationForUser, listStaff, listStaffApplications, loadAccount, loadCloudRows, migrateLegacyRows, signInAndLoad, signOut as supabaseSignOut, signUpAccount, supabase, supabaseConfigured, updateStore, uploadProof, upsertAttendanceRecord, upsertCloudRows, type StoreStaff } from "@/lib/supabase";
 
 type Tab = "today" | "inventory" | "grow";
 type Payment = "Cash" | "Transfer" | "POS" | "Debt";
@@ -84,12 +84,27 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
   const [busy, setBusy] = useState(false);
   const logoRef = useRef<HTMLInputElement>(null);
 
-  const completeLogin = (account: CloudAccount) => {
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("staff_pending")) {
+      toast.info("Staff application submitted", { description: "You can sign in to the staff dashboard after the owner approves your application." });
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
+  const completeLogin = async (account: CloudAccount) => {
     console.error("StoreTally STEP", "completeLogin", { userId: account.authUser?.id || null, storeCount: account.stores?.length || 0 });
-    const active = account.stores.find((store) => store.role === "staff")
-      || account.stores.find((store) => store.role === "owner")
+    const active = account.stores.find((store) => store.role === "owner")
+      || account.stores.find((store) => store.role === "staff")
       || account.stores[0];
-    if (!active) { navigate("/create-store"); return false; }
+    if (!active) {
+      const application = await getStaffApplicationForUser(account.authUser.id);
+      if (application?.status === "pending") {
+        toast.info("Your staff application is waiting for owner approval.");
+        return false;
+      }
+      if (application) throw new Error(`Your staff application is ${application.status}. Contact the business owner for access.`);
+      throw new Error("No business is linked to this account. Staff should join an existing business; only owners can set up a store.");
+    }
     const businesses = account.stores.map((store) => appStore(store, account.authUser.email || email));
     console.error("StoreTally STEP", "AuthScreen:onLogin", { userId: account.authUser?.id || null, storeId: active?.id || null });
     onLogin(appUser(account, active), appStore(active, account.authUser.email || email), businesses);
@@ -116,7 +131,7 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
           const pending = JSON.parse(localStorage.getItem("storetally_pending_signup") || "null") as { email?: string; password?: string; name: string; gender: "female" | "male" | "nonbinary"; phone: string; storeName: string; location: string; logoBase64?: string; ownerPhone?: string } | null;
           if (pending && pending.email?.toLowerCase() === email.toLowerCase()) account = await finishAccountSetup(account.authUser, pending);
         }
-        const hasBusiness = completeLogin(account);
+        const hasBusiness = await completeLogin(account);
         localStorage.removeItem("storetally_pending_signup");
         if (hasBusiness) toast.success("Welcome back", { description: "Your businesses are synced across devices." });
       } else {
@@ -130,7 +145,7 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
           toast.success("Check your email", { description: "Confirm your Supabase account, then log in to finish store setup." });
           setMode("login");
         } else {
-          completeLogin(result.account);
+          await completeLogin(result.account);
           localStorage.removeItem("storetally_pending_signup");
           toast.success("Store account created");
         }
@@ -223,7 +238,9 @@ export default function Home() {
       try {
         console.error("StoreTally Supabase query", { source: "profiles,store_members,stores", operation: "loadAccount" });
         const account = await loadAccount(data.user);
-        const activeStore = account.stores[0];
+        const activeStore = account.stores.find((store) => store.role === "owner")
+          || account.stores.find((store) => store.role === "staff")
+          || account.stores[0];
         if (!activeStore) return;
         const nextBusinesses = account.stores.map((store) => appStore(store, account.authUser.email || ""));
         setBusinesses(nextBusinesses);
@@ -262,7 +279,16 @@ export default function Home() {
   if (dashboardError) return <DashboardDataError message={dashboardError} />;
   if (authLoading) return <main className="auth-page"><section className="auth-card"><p className="muted">Loading...</p></section></main>;
   const activeSession = session?.user?.id && session?.store?.id ? session : null;
-  if (!activeSession) return <AuthScreen onLogin={(user, store, nextBusinesses) => { console.error("StoreTally STEP", "Home:setSession", { userId: user?.id || null, storeId: store?.id || null }); localStorage.setItem("current_store_id", store.id); setBusinesses(nextBusinesses || [store]); setSession({ user, store, businesses: nextBusinesses || [store] }); }} />;
+  const persistLogin = (user: User, store: Store, nextBusinesses?: Store[]) => {
+    console.error("StoreTally STEP", "Home:setSession", { userId: user?.id || null, storeId: store?.id || null });
+    const businesses = nextBusinesses || [store];
+    const nextSession = { user, store, businesses };
+    localStorage.setItem("current_store_id", store.id);
+    localStorage.setItem("storetally_current_session", JSON.stringify(nextSession));
+    setBusinesses(businesses);
+    setSession(nextSession);
+  };
+  if (!activeSession) return <AuthScreen onLogin={persistLogin} />;
   const { user, store } = activeSession; const canGrow = user.role === "owner"; const elapsed = Math.max(0, (timerTick - new Date(`2026-10-29 ${checkedInAt}`).getTime()) / 3600000); const elapsedLabel = `${Math.floor(elapsed)}h ${Math.floor((elapsed % 1) * 60)}m`;
   const handleAttendance = async (file?: File, type: "in" | "out" = "in") => { if (!file) return; let url = URL.createObjectURL(file); if (supabaseConfigured) { try { url = await uploadProof(store.id, file); } catch (error) { console.warn("Proof upload failed; keeping this proof local", error); toast.error("Proof upload failed", { description: "The check-in is still visible on this device." }); } } if (supabaseConfigured && selectedStaffId) { try { const today = new Date().toISOString().slice(0, 10); const existing = await supabase!.from("attendance_records").select("check_in_at,check_out_at").eq("store_id", store.id).eq("staff_id", selectedStaffId).eq("work_date", today).maybeSingle(); const current = existing.data as { check_in_at?: string; check_out_at?: string } | null; await upsertAttendanceRecord({ store_id: store.id, staff_id: selectedStaffId, work_date: today, check_in_at: type === "in" ? new Date().toISOString() : current?.check_in_at || null, check_out_at: type === "out" ? new Date().toISOString() : current?.check_out_at || null, status: type === "out" ? "checked_out" : "present", ...(type === "in" ? { check_in_proof_path: url } : { check_out_proof_path: url }) }); } catch (error) { console.warn("Normalized attendance save failed", error); } } if (type === "in") { setSelfie(url); setCheckedInAt(nowTime()); setIsWorking(true); setCheckInProofLink(url); toast.success("Check-in saved", { description: "Live selfie uploaded for the owner." }); } else { setCheckOutSelfie(url); setIsWorking(false); const hours = Math.max(0, elapsed); setHistory((rows) => rows.map((day, index) => index === 0 ? { ...day, checkOut: nowTime(), checkOutSelfie: url, hours } : day)); toast.success("Check-out saved", { description: `${hours.toFixed(1)} hours logged.` }); } };
   const openLiveCamera = async (mode: "in" | "out") => { if (!navigator.mediaDevices?.getUserMedia) return toast.error("Live camera is unavailable", { description: "Open this on a phone or camera-enabled browser." }); try { const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false }); cameraStreamRef.current = stream; setCameraMode(mode); window.setTimeout(() => { if (videoRef.current) { videoRef.current.srcObject = stream; void videoRef.current.play(); } }, 0); } catch { toast.error("Camera permission needed", { description: "Allow camera access to capture a live employee selfie." }); } };

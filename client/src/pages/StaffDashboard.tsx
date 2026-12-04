@@ -3,12 +3,14 @@ import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { Box, Camera, Check, Clock3, Image as ImageIcon, LogOut, Plus, Search, ShoppingBag } from "lucide-react";
 import { listStaff, loadAccount, loadCloudRows, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StoreStaff } from "@/lib/supabase";
+import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
+import { trpc } from "@/lib/trpc";
 
 type Tab = "today" | "inventory" | "inquiries" | "visual";
-type Sale = { id: string; date: string; item: string; quantity: number; amount: number; payment: "Cash" | "Transfer" | "POS"; staff: string; staff_id?: string };
+type Sale = { id: string; date: string; item: string; quantity: number; amount: number; payment: "Cash" | "Transfer" | "POS" | "Debt"; staff: string; staff_id?: string; inventory_id?: string; customer?: string; phone?: string };
 type Product = { id: string; name: string; size?: string; category?: string; colour?: string; price: number; quantity: number; image?: string; sku?: string; location?: string; notes?: string; added_by?: string };
-type Inquiry = { id: string; store_id: string; item: string; customer_name?: string; phone?: string; note?: string; status: "Open" | "Followed Up" | "Sold"; created_at: string; staff: string; sale_id?: string };
-type StatusRow = { id: string; status: "on_duty" | "on_break" | "off_duty" | "absent"; created_at: string; cash_handled?: number };
+type Inquiry = CustomerInquiry & { sale_id?: string };
+type StatusRow = { id: string; store_id: string; staff_id: string; status: "on_duty" | "on_break" | "off_duty" | "absent"; created_at: string; cash_handled?: number | null };
 
 const today = () => new Date().toISOString().slice(0, 10);
 const naira = (value: number) => `₦${Number(value || 0).toLocaleString("en-NG")}`;
@@ -23,15 +25,45 @@ export default function StaffDashboard() {
   const [products, setProducts] = useState<Product[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [statuses, setStatuses] = useState<StatusRow[]>([]);
+  const [actionOpen, setActionOpen] = useState(false);
 
   useEffect(() => {
     void (async () => {
-      if (!supabase) return navigate("/");
+      if (!supabase) {
+        const demo = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as {
+          user?: { id?: string; name?: string; email?: string; role?: "owner" | "staff" };
+          store?: { id?: string; name?: string; location?: string; owner_phone?: string };
+        } | null;
+        if (demo?.user?.role !== "staff" || !demo.store?.id) return navigate("/");
+        const selected: CloudStore = {
+          id: demo.store.id,
+          name: demo.store.name || "Store",
+          location: demo.store.location || "",
+          owner_phone: demo.store.owner_phone,
+          role: "staff",
+        };
+        const person: StoreStaff = {
+          id: demo.user.id || "demo-staff",
+          store_id: selected.id,
+          staff_code: "DEMO",
+          name: demo.user.name || "Staff",
+          email: demo.user.email,
+          active: true,
+        };
+        setStore(selected);
+        setStaff(person);
+        setProfileName(person.name);
+        setSales(JSON.parse(localStorage.getItem(`storetally-${selected.id}-sales`) || "[]") as Sale[]);
+        setProducts(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inventory`) || "[]") as Product[]);
+        setInquiries(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inquiries`) || "[]") as Inquiry[]);
+        return;
+      }
       const auth = await supabase.auth.getUser();
       if (!auth.data.user) return navigate("/");
       const account = await loadAccount(auth.data.user);
       const selected = account.stores.find((item) => item.role === "staff") || account.stores[0];
-      if (!selected || selected.role !== "staff") return navigate("/dashboard/owner");
+      if (!selected) return navigate("/");
+      if (selected.role !== "staff") return navigate("/dashboard/owner");
       setStore(selected); setProfileName(account.profile.name);
       const staffRows = await listStaff(selected.id);
       const person = staffRows.find((row) => row.auth_user_id === auth.data.user!.id);
@@ -56,8 +88,15 @@ export default function StaffDashboard() {
   const statusLabel = myStatus === "on_duty" ? "On Duty" : myStatus === "on_break" ? "On Break" : myStatus === "absent" ? "Absent" : "Off Duty";
 
   const logStatus = async (status: StatusRow["status"], cash?: number) => {
-    if (!supabase || !store || !staff) return;
+    if (!store || !staff) throw new Error("Staff session is unavailable.");
     const row = { store_id: store.id, staff_id: staff.id, status, cash_handled: cash || null };
+    if (!supabase) {
+      const demoRow = { ...row, id: crypto.randomUUID(), created_at: new Date().toISOString() };
+      const next = [demoRow, ...statuses];
+      setStatuses(next);
+      localStorage.setItem(`storetally-${store.id}-statuses`, JSON.stringify(next));
+      return;
+    }
     const { error } = await supabase.from("staff_status_logs").insert(row);
     if (error) throw error;
     await refresh(store.id);
@@ -67,10 +106,32 @@ export default function StaffDashboard() {
     await logStatus("off_duty", cash ? Number(cash) : undefined);
     toast.success("Checked out");
   };
+  const saveCustomerInquiry = async (inquiry: CustomerInquiry) => {
+    if (!store) throw new Error("Store session is unavailable.");
+    if (supabase) await upsertCloudRows("inquiries", store.id, [inquiry]);
+    else localStorage.setItem(`storetally-${store.id}-inquiries`, JSON.stringify([inquiry, ...inquiries]));
+    setInquiries((rows) => [inquiry, ...rows]);
+  };
+  const saveCustomerSale = async (sale: CustomerSale) => {
+    if (!store || !staff) throw new Error("Staff session is unavailable.");
+    const product = products.find((item) => item.id === sale.inventory_id);
+    if (!product || product.quantity < sale.quantity) throw new Error("This item no longer has enough stock. Refresh and try again.");
+    const savedSale = { ...sale, staff: staff.name, staff_id: staff.id };
+    const updatedProduct = { ...product, quantity: product.quantity - sale.quantity };
+    if (supabase) {
+      await upsertCloudRows("sales", store.id, [savedSale]);
+      await upsertCloudRows("inventory", store.id, [updatedProduct]);
+    } else {
+      localStorage.setItem(`storetally-${store.id}-sales`, JSON.stringify([savedSale, ...sales]));
+      localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify(products.map((item) => item.id === product.id ? updatedProduct : item)));
+    }
+    setSales((rows) => [savedSale, ...rows]);
+    setProducts((rows) => rows.map((item) => item.id === product.id ? updatedProduct : item));
+  };
 
   if (!store || !staff) return <main className="auth-page"><section className="auth-card"><p className="muted">Loading staff dashboard…</p></section></main>;
   return <main className="dashboard-shell">
-    <header className="dashboard-header"><div><p className="eyebrow">STAFF DASHBOARD</p><h1>{store.name}</h1></div><button className="icon-button" title="Sign out" onClick={async () => { await signOut(); navigate("/"); }}><LogOut size={18} /></button></header>
+    <header className="dashboard-header"><div><p className="eyebrow">STAFF DASHBOARD</p><h1>{store.name}</h1></div><button className="icon-button" title="Sign out" onClick={async () => { await signOut(); localStorage.removeItem("storetally_current_session"); localStorage.removeItem("current_store_id"); navigate("/"); }}><LogOut size={18} /></button></header>
     <nav className="dashboard-tabs">{([
       ["today", Clock3, "My Today"], ["inventory", Box, "Inventory"], ["inquiries", ShoppingBag, "Inquiries"], ["visual", Camera, "Visual Check"],
     ] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={16} /><span>{label}</span></button>)}</nav>
@@ -78,14 +139,16 @@ export default function StaffDashboard() {
       {tab === "today" && <section>
         <div className="page-heading"><div><p className="eyebrow">{new Date().toLocaleDateString()}</p><h1>Hello, {profileName}</h1></div></div>
         <div className="metric-grid"><div className="metric-card"><span>MY SALES TODAY</span><strong>{naira(mySales.reduce((sum, row) => sum + row.amount, 0))}</strong></div><div className="metric-card"><span>MY ITEMS SOLD</span><strong>{mySales.reduce((sum, row) => sum + row.quantity, 0)}</strong></div><div className="metric-card"><span>MY STATUS</span><strong>{statusLabel}</strong></div></div>
+        <CustomerActionCard onOpen={() => setActionOpen(true)} />
         <section className="panel"><div className="panel-head"><h2>Shift status</h2><span>{statusLabel}</span></div>{myStatus === "off_duty" || myStatus === "absent" ? <button className="primary-button full-button" onClick={() => void logStatus("on_duty").catch((error) => toast.error(error.message))}>Check In - Start Duty</button> : <div className="button-row"><button className="outline-button" onClick={() => void logStatus("on_break").catch((error) => toast.error(error.message))}>Go on Break</button><button className="outline-button" onClick={() => void logStatus("on_duty").catch((error) => toast.error(error.message))}>Back from Break</button><button className="primary-button" onClick={() => void checkOut().catch((error) => toast.error(error.message))}>Check Out - End Duty</button></div>}</section>
-        <StaffSale store={store} staff={staff} profileName={profileName} products={products} onSaved={async (sale) => { await upsertCloudRows("sales", store.id, [sale]); await refresh(store.id); }} />
+        <StaffSale store={store} staff={staff} profileName={profileName} products={products} onSaved={async (sale) => { if (supabase) { await upsertCloudRows("sales", store.id, [sale]); await refresh(store.id); } else { const next = [sale, ...sales]; setSales(next); localStorage.setItem(`storetally-${store.id}-sales`, JSON.stringify(next)); } }} />
         <button className="primary-button full-button" onClick={async () => { try { const ids = await loadCloudRows<Sale>("sales", store.id); const expected = ids.filter((row) => row.date === today()).reduce((sum, row) => sum + row.amount, 0); const cash = window.prompt("Cash Counted (NGN)") || "0"; await supabase!.from("eod_reconciliations").upsert({ store_id: store.id, date: today(), staff_id: staff.id, expected_total: expected, cash_counted: Number(cash), transfer_total: 0, pos_total: 0, variance: Number(cash) - ids.filter((row) => row.date === today() && row.payment === "Cash").reduce((sum, row) => sum + row.amount, 0), notes: "" }, { onConflict: "store_id,date" }); toast.success("End of day saved"); } catch (error) { toast.error(error instanceof Error ? error.message : "Could not save EOD"); } }}><Check size={16} /> End of Day</button>
       </section>}
       {tab === "inventory" && <StaffInventory store={store} staff={staff} products={products} setProducts={setProducts} />}
-      {tab === "inquiries" && <StaffInquiries store={store} staff={profileName} inquiries={inquiries} products={products} onSaved={async (row) => { await upsertCloudRows("inquiries", store.id, [row]); setInquiries((old) => [row, ...old]); }} />}
+      {tab === "inquiries" && <StaffInquiries inquiries={inquiries} onOpenAction={() => setActionOpen(true)} />}
       {tab === "visual" && <VisualCheck store={store} staff={staff} />}
     </div>
+    {actionOpen && <CustomerActionSheet onClose={() => setActionOpen(false)} store={store} staffName={staff.name} staffId={staff.id} products={products} onSaveInquiry={saveCustomerInquiry} onSaveSale={saveCustomerSale} />}
   </main>;
 }
 
@@ -96,18 +159,41 @@ function StaffSale({ store, staff, profileName, products, onSaved }: { store: Cl
 }
 
 function StaffInventory({ store, staff, products, setProducts }: { store: CloudStore; staff: StoreStaff; products: Product[]; setProducts: (updater: Product[] | ((prev: Product[]) => Product[])) => void }) {
-  const [photo, setPhoto] = useState(""); const [search, setSearch] = useState(""); const [form, setForm] = useState({ name: "", category: "Dress", size: "", colour: "", price: "", qty: "1", sku: "", location: "", notes: "" });
-  const savePhoto = async (file?: File) => { if (!file) return; const url = await uploadProof(store.id, file); setPhoto(url); setForm((old) => ({ ...old, name: "Detected clothing item", size: "M", colour: "Not detected" })); };
-  const save = async () => { if (!form.name.trim()) return toast.error("Item name is required"); const item = { id: crypto.randomUUID(), name: form.name, category: form.category, size: form.size, colour: form.colour, price: Number(form.price || 0), quantity: Number(form.qty || 1), sku: form.sku, location: form.location, notes: form.notes, image: photo, added_by: staff.name }; await upsertCloudRows("inventory", store.id, [item]); setProducts((old) => [item, ...old]); toast.success("Item added - owner can see it now"); };
+  const [photo, setPhoto] = useState(""); const [search, setSearch] = useState(""); const [mode, setMode] = useState<"shelf" | "individual">("shelf"); const [aiBusy, setAiBusy] = useState(false); const [form, setForm] = useState({ name: "", category: "Dress", size: "", colour: "", price: "", qty: "1", sku: "", location: "", notes: "" });
+  const analyzeClothing = trpc.inventory.analyzeClothing.useMutation();
+  const savePhoto = async (file?: File) => {
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) return toast.error("Use a JPEG, PNG, or WebP photo for AI analysis.");
+    if (file.size > 5 * 1024 * 1024) return toast.error("Image is too large", { description: "Choose a photo smaller than 5 MB." });
+    setAiBusy(true);
+    setPhoto("");
+    try {
+      const url = supabase ? await uploadProof(store.id, file) : URL.createObjectURL(file);
+      setPhoto(url);
+      const imageDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read the selected image."));
+        reader.onerror = () => reject(reader.error || new Error("Could not read the selected image."));
+        reader.readAsDataURL(file);
+      });
+      const suggestion = await analyzeClothing.mutateAsync({ imageDataUrl, mode });
+      setForm((old) => ({ ...old, name: suggestion.name, category: suggestion.category, size: suggestion.size === "Unknown" ? "" : suggestion.size, colour: suggestion.colour === "Unknown" ? "" : suggestion.colour, qty: String(mode === "shelf" ? suggestion.quantity : 1), notes: suggestion.notes }));
+      toast.success("AI suggestions ready", { description: "Review and correct the fields before saving." });
+    } catch (error) {
+      toast.error("Could not analyze this photo", { description: error instanceof Error ? error.message : "The AI service is unavailable. You can enter the item details manually." });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+  const save = async () => { if (!form.name.trim()) return toast.error("Item name is required"); const item = { id: crypto.randomUUID(), name: form.name, category: form.category, size: form.size, colour: form.colour, price: Number(form.price || 0), quantity: Number(form.qty || 1), sku: form.sku, location: form.location, notes: form.notes, image: photo, added_by: staff.name }; if (supabase) await upsertCloudRows("inventory", store.id, [item]); else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([item, ...products])); setProducts((old) => [item, ...old]); toast.success("Item added - owner can see it now"); };
   const list = products.filter((item) => !search || `${item.name} ${item.colour} ${item.sku}`.toLowerCase().includes(search.toLowerCase()));
-  return <><div className="page-heading"><div><p className="eyebrow">INVENTORY</p><h1>AI Powered Snap</h1></div></div><section className="panel"><label className="upload-box"><input type="file" accept="image/*" capture="environment" onChange={(e) => void savePhoto(e.target.files?.[0])} /><Camera size={22} /><strong>AI Snap</strong><small>Shelf or individual item</small></label>{photo && <img className="photo-preview" src={photo} alt="Detected item" />}<div className="form-grid">{([["name","Name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling Price"],["qty","Qty"],["sku","SKU"],["location","Shelf Location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{label}</span><input type={["price","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}</div><button className="primary-button full-button" onClick={() => void save()}><Check size={15} /> Save Item</button></section><section className="panel"><div className="history-search"><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search inventory" /></div>{list.map((item) => <div className="inventory-row" key={item.id}>{item.image && <img src={item.image} alt="" />}<div><strong>{item.name}</strong><small>{item.size} · {item.colour} · {naira(item.price)} · Qty {item.quantity}</small>{item.added_by && <small>Added by {item.added_by}</small>}</div></div>)}</section></>;
+  return <><div className="page-heading"><div><p className="eyebrow">INVENTORY</p><h1>AI Powered Snap</h1></div></div><div className="mode-toggle"><button type="button" className={mode === "shelf" ? "active" : ""} disabled={aiBusy} onClick={() => setMode("shelf")}><Camera size={16} /> Shelf Snap</button><button type="button" className={mode === "individual" ? "active" : ""} disabled={aiBusy} onClick={() => setMode("individual")}><Box size={16} /> Individual Snap</button></div><section className="panel"><label className="upload-box"><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={aiBusy} onChange={(e) => { void savePhoto(e.target.files?.[0]); e.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Analyzing clothing…" : "Take or upload photo"}</strong><small>{aiBusy ? "AI is identifying visible clothing details" : "AI suggests name, category, colour and size"}</small></label>{photo && <img className="photo-preview" src={photo} alt="Detected item" />}<div className="form-grid">{([["name","Name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling Price"],["qty","Qty"],["sku","SKU"],["location","Shelf Location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{label}</span><input type={["price","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}</div><button className="primary-button full-button" onClick={() => void save()}><Check size={15} /> Save Item</button></section><section className="panel"><div className="history-search"><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search inventory" /></div>{list.map((item) => <div className="inventory-row" key={item.id}>{item.image && <img src={item.image} alt="" />}<div><strong>{item.name}</strong><small>{item.size} · {item.colour} · {naira(item.price)} · Qty {item.quantity}</small>{item.added_by && <small>Added by {item.added_by}</small>}</div></div>)}</section></>;
 }
 
-function StaffInquiries({ store, staff, inquiries, products, onSaved }: { store: CloudStore; staff: string; inquiries: Inquiry[]; products: Product[]; onSaved: (row: Inquiry) => Promise<void> }) {
-  const [filter, setFilter] = useState("Open"); const [item, setItem] = useState(""); const [name, setName] = useState(""); const [phone, setPhone] = useState(""); const [note, setNote] = useState(""); const [status, setStatus] = useState<Inquiry["status"]>("Open");
-  const save = () => { if (!item.trim()) return toast.error("Item is required"); void onSaved({ id: crypto.randomUUID(), store_id: store.id, item, customer_name: name, phone, note, status, created_at: new Date().toISOString(), staff }).then(() => { setItem(""); setName(""); setPhone(""); setNote(""); toast.success("Inquiry saved"); }); };
+function StaffInquiries({ inquiries, onOpenAction }: { inquiries: Inquiry[]; onOpenAction: () => void }) {
+  const [filter, setFilter] = useState("Open");
   const list = inquiries.filter((row) => filter === "All" || row.status === filter);
-  return <><div className="page-heading"><div><p className="eyebrow">CARD B</p><h1>Inquiries</h1></div></div><section className="panel"><div className="form-grid"><input value={item} onChange={(e) => setItem(e.target.value)} placeholder="Item" /><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Customer name optional" /><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone optional" /><textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note" /><select value={status} onChange={(e) => setStatus(e.target.value as Inquiry["status"])}><option>Open</option><option>Followed Up</option><option>Sold</option></select><button className="primary-button" onClick={save}>Save Inquiry</button></div></section><section className="panel"><div className="filter-row"><button className={filter === "Open" ? "active" : ""} onClick={() => setFilter("Open")}>Open</button><button className={filter === "Sold" ? "active" : ""} onClick={() => setFilter("Sold")}>Sold</button><button className={filter === "All" ? "active" : ""} onClick={() => setFilter("All")}>All</button></div>{list.length ? list.map((row) => <div className="grow-row" key={row.id}><div><strong>{row.item}</strong><small>{row.customer_name || "Customer"} · {row.note}</small></div><span className="status">{row.status}</span></div>) : <p className="muted">No inquiries in this view.</p>}</section></>;
+  return <><div className="page-heading"><div><p className="eyebrow">CARD B</p><h1>Inquiries</h1></div></div><CustomerActionCard onOpen={onOpenAction} /><section className="panel"><div className="filter-row"><button className={filter === "Open" ? "active" : ""} onClick={() => setFilter("Open")}>Open</button><button className={filter === "Sold" ? "active" : ""} onClick={() => setFilter("Sold")}>Sold</button><button className={filter === "All" ? "active" : ""} onClick={() => setFilter("All")}>All</button></div>{list.length ? list.map((row) => <div className="grow-row" key={row.id}><div><strong>{row.item || row.what_asked}</strong><small>{row.customer_name || "Customer"} · {row.note || row.what_asked}</small></div><span className="status">{row.status}</span></div>) : <p className="muted">No inquiries in this view.</p>}</section></>;
 }
 
 function VisualCheck({ store, staff }: { store: CloudStore; staff: StoreStaff }) {
