@@ -10,13 +10,17 @@ import CreateStore from "./pages/CreateStore";
 import JoinBusiness from "./pages/JoinBusiness";
 import StaffApprovals from "./pages/StaffApprovals";
 import StaffDashboard from "./pages/StaffDashboard";
+import OwnerDashboard from "./pages/OwnerDashboard";
+import RoleDashboardRedirect from "./pages/RoleDashboardRedirect";
 
 function Router() {
   // make sure to consider if you need authentication for certain routes
   return (
     <Switch>
       <Route path={"/"} component={Home} />
-      <Route path={"/dashboard"} component={Home} />
+      <Route path={"/dashboard"} component={RoleDashboardRedirect} />
+      <Route path={"/dashboard/owner"} component={OwnerDashboard} />
+      <Route path={"/dashboard/staff"} component={StaffDashboard} />
       <Route path={"/auth/callback"} component={AuthCallback} />
       <Route path={"/create-store"} component={CreateStore} />
       <Route path={"/join"} component={JoinBusiness} />

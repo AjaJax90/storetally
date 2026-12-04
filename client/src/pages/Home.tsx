@@ -193,6 +193,7 @@ export default function Home() {
     }
   }, [session]);
 
+
   useEffect(() => {
     if (!supabaseConfigured || !session?.store) return;
     console.error("StoreTally Supabase query", { source: "store_staff", operation: "listStaff", storeId: session.store.id }); void listStaff(session.store.id).then((rows) => {
