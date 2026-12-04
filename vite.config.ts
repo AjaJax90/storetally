@@ -168,7 +168,20 @@ function vitePluginPublicPlatformConfig(): Plugin {
   };
 }
 
-const plugins = [vitePluginPublicPlatformConfig(), react(), tailwindcss(), jsxLocPlugin(), vitePluginManusDebugCollector()];
+function vitePluginGithubPagesFallback(): Plugin {
+  return {
+    name: "github-pages-spa-fallback",
+    closeBundle() {
+      const outputDir = path.resolve(PROJECT_ROOT, "dist/public");
+      const indexFile = path.join(outputDir, "index.html");
+      if (fs.existsSync(indexFile)) {
+        fs.copyFileSync(indexFile, path.join(outputDir, "404.html"));
+      }
+    },
+  };
+}
+
+const plugins = [vitePluginPublicPlatformConfig(), vitePluginGithubPagesFallback(), react(), tailwindcss(), jsxLocPlugin(), vitePluginManusDebugCollector()];
 
 export default defineConfig({
   base: '/storetally/',

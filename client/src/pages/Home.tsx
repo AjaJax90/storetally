@@ -91,6 +91,7 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
     const businesses = account.stores.map((store) => appStore(store, account.authUser.email || email));
     console.error("StoreTally STEP", "AuthScreen:onLogin", { userId: account.authUser?.id || null, storeId: active?.id || null });
     onLogin(appUser(account, active), appStore(active, account.authUser.email || email), businesses);
+    navigate(active.role === "staff" ? "/dashboard/staff" : "/dashboard/owner");
     return true;
   };
 
@@ -102,6 +103,7 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
         const user = demoUsers.find((candidate) => candidate.email.toLowerCase() === email.toLowerCase() && candidate.password === password);
         if (!user) throw new Error("Try owner@cjlove.com / 123456 or ada@cjlove.com / 123456.");
         onLogin(user, demoStore, [demoStore]);
+        navigate(user.role === "staff" ? "/dashboard/staff" : "/dashboard/owner");
         return;
       }
       if (mode === "login") {
@@ -193,6 +195,9 @@ export default function Home() {
     }
   }, [session]);
 
+  useEffect(() => {
+    if (session?.user?.role) navigate(session.user.role === "staff" ? "/dashboard/staff" : "/dashboard/owner");
+  }, [session?.user?.role]);
 
   useEffect(() => {
     if (!supabaseConfigured || !session?.store) return;
