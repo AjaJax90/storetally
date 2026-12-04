@@ -153,6 +153,8 @@ h3 { color: #342a25; font-family: 'Manrope', sans-serif; font-size: 20px; letter
 
 .dashboard-shell { width: min(100%, 980px); min-height: 100vh; margin: 0 auto; background: var(--background); }
 .dashboard-header { display:flex; align-items:center; justify-content:space-between; padding:18px 16px 12px; }
+.dashboard-header { position:relative; z-index:21; }
+.dashboard-settings-button { width:44px; height:44px; min-width:44px; min-height:44px; }
 .dashboard-header h1 { margin:3px 0 0; font-family:'Manrope',sans-serif; font-size:22px; letter-spacing:-.04em; }
 .dashboard-tabs { display:grid; grid-template-columns:repeat(5,1fr); position:sticky; top:0; z-index:20; padding:8px 8px 0; border-bottom:1px solid var(--border); background:rgba(249,245,240,.96); backdrop-filter:blur(10px); }
 .dashboard-shell:has(.dashboard-tabs button:nth-child(4):last-child) .dashboard-tabs { grid-template-columns:repeat(4,1fr); }

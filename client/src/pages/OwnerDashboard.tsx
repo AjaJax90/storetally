@@ -25,7 +25,10 @@ export default function OwnerDashboard() {
   const [applications, setApplications] = useState<StaffApplication[]>([]);
   const [statuses, setStatuses] = useState<StatusRow[]>([]);
   const [eod, setEod] = useState<Record<string, unknown>[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsName, setSettingsName] = useState("");
+  const [settingsLocation, setSettingsLocation] = useState("");
+  const [settingsPhone, setSettingsPhone] = useState("");
 
   useEffect(() => {
     void (async () => {
@@ -79,6 +82,31 @@ export default function OwnerDashboard() {
   const inquiriesToday = inquiries.filter((item) => item.created_at?.slice(0, 10) === today()).length;
   const latestStatus = (staffId: string) => statuses.find((row) => row.staff_id === staffId);
   const pendingCount = applications.filter((item) => item.status === "pending").length;
+  const openSettings = () => {
+    if (!store) return;
+    setSettingsName(store.name);
+    setSettingsLocation(store.location);
+    setSettingsPhone(store.owner_phone || "");
+    setSettingsOpen(true);
+  };
+  const saveSettings = async () => {
+    if (!store) return;
+    const patch = { name: settingsName.trim(), location: settingsLocation.trim(), owner_phone: settingsPhone.trim() };
+    if (!patch.name || !patch.location) return toast.error("Store name and location are required");
+    try {
+      if (supabase) {
+        await updateStore(store.id, patch);
+      } else {
+        const session = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as { store?: CloudStore } | null;
+        if (session?.store) localStorage.setItem("storetally_current_session", JSON.stringify({ ...session, store: { ...session.store, ...patch } }));
+      }
+      setStore({ ...store, ...patch });
+      setSettingsOpen(false);
+      toast.success("Store settings saved");
+    } catch (error) {
+      toast.error("Could not save settings", { description: error instanceof Error ? error.message : "Try again." });
+    }
+  };
 
   const saveSale = async (item: Product, qty: number, price: number, payment: Sale["payment"]) => {
     if (!store || !item) return;
@@ -94,7 +122,7 @@ export default function OwnerDashboard() {
 
   if (!store) return <main className="auth-page"><section className="auth-card"><p className="muted">Loading owner dashboard…</p></section></main>;
   return <main className="dashboard-shell">
-    <header className="dashboard-header"><div><p className="eyebrow">OWNER DASHBOARD</p><h1>{store.name}</h1></div><button className="icon-button" title="Owner settings" onClick={() => setTab("staff")}><Settings size={18} /></button></header>
+    <header className="dashboard-header"><div><p className="eyebrow">OWNER DASHBOARD</p><h1>{store.name}</h1></div><button type="button" className="icon-button dashboard-settings-button" title="Owner settings" aria-label="Open settings" aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={openSettings}><Settings size={18} /></button></header>
     <nav className="dashboard-tabs">{([
       ["today", Clock3, "Today"], ["inventory", Box, "Inventory"], ["staff", UsersRound, "Staff"], ["grow", Megaphone, "Grow"], ["report", FileText, "Report"],
     ] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={16} /><span>{label}{id === "staff" && pendingCount > 0 ? ` ${pendingCount}` : ""}</span></button>)}</nav>
@@ -105,6 +133,16 @@ export default function OwnerDashboard() {
       {tab === "grow" && <Grow sales={sales} inquiries={inquiries} products={products} />}
       {tab === "report" && <Report sales={sales} staff={staff} statuses={statuses} inquiries={inquiries} products={products} eod={eod} />}
     </div>
+    {settingsOpen && <div className="modal-layer" onKeyDown={(event) => { if (event.key === "Escape") setSettingsOpen(false); }}>
+      <button type="button" className="sheet-backdrop" aria-label="Close settings" onClick={() => setSettingsOpen(false)} />
+      <section className="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="owner-settings-title" style={{ maxHeight: "88vh", overflowY: "auto" }}>
+        <div className="sheet-header"><div><p className="eyebrow">OWNER SETTINGS</p><h2 id="owner-settings-title">Store profile</h2></div><button type="button" className="icon-button" aria-label="Close settings" onClick={() => setSettingsOpen(false)}>×</button></div>
+        <label className="auth-label">Store name<input value={settingsName} onChange={(event) => setSettingsName(event.target.value)} /></label>
+        <label className="auth-label">Location<input value={settingsLocation} onChange={(event) => setSettingsLocation(event.target.value)} /></label>
+        <label className="auth-label">Phone<input type="tel" value={settingsPhone} onChange={(event) => setSettingsPhone(event.target.value)} /></label>
+        <button type="button" className="primary-button full-button" onClick={() => void saveSettings()}>Save settings</button>
+      </section>
+    </div>}
   </main>;
 }
 

@@ -86,7 +86,9 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
 
   const completeLogin = (account: CloudAccount) => {
     console.error("StoreTally STEP", "completeLogin", { userId: account.authUser?.id || null, storeCount: account.stores?.length || 0 });
-    const active = account.stores[0];
+    const active = account.stores.find((store) => store.role === "staff")
+      || account.stores.find((store) => store.role === "owner")
+      || account.stores[0];
     if (!active) { navigate("/create-store"); return false; }
     const businesses = account.stores.map((store) => appStore(store, account.authUser.email || email));
     console.error("StoreTally STEP", "AuthScreen:onLogin", { userId: account.authUser?.id || null, storeId: active?.id || null });
