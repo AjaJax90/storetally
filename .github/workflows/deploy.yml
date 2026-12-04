@@ -19,6 +19,7 @@ jobs:
           node-version: 20
       - run: npm install --legacy-peer-deps
       - run: npm run build
+      - run: ls -R dist/public
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist/public
