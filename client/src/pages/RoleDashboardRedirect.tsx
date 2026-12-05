@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import { loadAccount, supabase } from "@/lib/supabase";
+import { getStaffApplicationForUser, loadAccount, supabase } from "@/lib/supabase";
 
 export default function RoleDashboardRedirect() {
   const [, navigate] = useLocation();
@@ -22,6 +22,10 @@ export default function RoleDashboardRedirect() {
           || account.stores.find((item) => item.role === "staff")
           || account.stores[0];
         if (!active) return;
+        if (store?.role === "staff") {
+          const application = await getStaffApplicationForUser(data.user.id);
+          if (application?.store_id === store.id && application.status !== "approved") return navigate("/");
+        }
         navigate(store ? (store.role === "staff" ? "/dashboard/staff" : "/dashboard/owner") : "/");
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : "Could not determine dashboard access.");

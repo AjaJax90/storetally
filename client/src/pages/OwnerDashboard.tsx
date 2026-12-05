@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { BarChart3, Box, Camera, Check, Clock3, FileText, LogOut, Megaphone, Plus, Search, Settings, ShoppingBag, Trash2, UserRound, UsersRound } from "lucide-react";
-import { listStaff, listStaffApplications, loadAccount, loadCloudRows, reviewStaffApplication, signOut, supabase, upsertCloudRows, updateStore, uploadProof, type CloudStore, type StaffApplication, type StoreStaff } from "@/lib/supabase";
+import { getLatestStaffInvitation, generateStaffInvitation, listStaff, listStaffApplications, loadAccount, loadCloudRows, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StaffApplication, type StaffInvitation, type StoreStaff } from "@/lib/supabase";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
+import OwnerSettingsPanel from "@/components/OwnerSettingsPanel";
+import { compressInventoryPhoto } from "@/lib/inventoryPhoto";
 import { trpc } from "@/lib/trpc";
 
 type Tab = "today" | "inventory" | "staff" | "grow" | "report";
@@ -12,14 +14,28 @@ type Product = { id: string; name: string; size?: string; category?: string; col
 type Inquiry = CustomerInquiry & { sale_id?: string };
 type StatusRow = { id: string; store_id: string; staff_id: string; status: "on_duty" | "on_break" | "off_duty" | "absent"; cash_handled?: number | null; created_at: string };
 
-const naira = (n: number) => `₦${Number(n || 0).toLocaleString("en-NG")}`;
+const naira = (n: number, currencyCode = "NGN") => new Intl.NumberFormat("en-NG", { style: "currency", currency: currencyCode, maximumFractionDigits: 0 }).format(Number(n || 0));
 const today = () => new Date().toISOString().slice(0, 10);
+const ownerFirstName = (profileName?: string, metadataName?: string, email?: string) => {
+  const emailName = email?.split("@")[0]?.trim().toLowerCase();
+  const title = /^(mr|mrs|ms|miss|dr|prof)\.?$/i;
+  for (const candidate of [profileName, metadataName]) {
+    const fullName = candidate?.trim();
+    if (!fullName || fullName.toLowerCase() === emailName) continue;
+    const parts = fullName.split(/\s+/);
+    const first = title.test(parts[0]) ? parts[1] : parts[0];
+    if (first && first.toLowerCase() !== emailName) return first;
+  }
+  return "";
+};
 
 export default function OwnerDashboard() {
   const [, navigate] = useLocation();
   const [tab, setTab] = useState<Tab>("today");
   const [store, setStore] = useState<CloudStore>();
-  const [userName, setUserName] = useState("Owner");
+  const [userName, setUserName] = useState("");
+  const [ownerProfileName, setOwnerProfileName] = useState("");
+  const [ownerPhone, setOwnerPhone] = useState("");
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
@@ -29,41 +45,64 @@ export default function OwnerDashboard() {
   const [eod, setEod] = useState<Record<string, unknown>[]>([]);
   const [actionOpen, setActionOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsName, setSettingsName] = useState("");
-  const [settingsLocation, setSettingsLocation] = useState("");
-  const [settingsPhone, setSettingsPhone] = useState("");
 
   useEffect(() => {
+    let active = true;
+    let channel: ReturnType<NonNullable<typeof supabase>["channel"]> | undefined;
+    let syncInterval: number | undefined;
     void (async () => {
-      if (!supabase) {
-        const session = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as { user?: { name?: string; role?: "owner" | "staff" }; store?: any } | null;
-        if (!session?.store) return navigate("/");
-        const selected: CloudStore = {
-          id: session.store.id,
-          name: session.store.name,
-          location: session.store.location,
-          logo_base64: session.store.logo_base64,
-          owner_phone: session.store.owner_phone,
-          owner_user_id: session.store.owner_user_id,
-          role: "owner",
-        };
+      try {
+        if (!supabase) {
+          const session = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as { user?: { name?: string; email?: string; phone?: string; role?: "owner" | "staff" }; store?: any } | null;
+          if (!session?.store) return navigate("/");
+          const selected: CloudStore = {
+            id: session.store.id,
+            name: session.store.name,
+            location: session.store.location,
+            store_phone: session.store.store_phone,
+            description: session.store.description,
+            currency_code: session.store.currency_code || "NGN",
+            logo_base64: session.store.logo_base64,
+            owner_phone: session.store.owner_phone,
+            owner_user_id: session.store.owner_user_id,
+            role: "owner",
+          };
+          if (!active) return;
+          setStore(selected);
+          setOwnerProfileName(session.user?.name || "");
+          setOwnerPhone(session.user?.phone || selected.owner_phone || "");
+          setUserName(ownerFirstName(session.user?.name, "", session.user?.email));
+          setSales(JSON.parse(localStorage.getItem(`storetally-${selected.id}-sales`) || "[]"));
+          setProducts(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inventory`) || "[]"));
+          setInquiries(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inquiries`) || "[]"));
+          return;
+        }
+        const auth = await supabase.auth.getUser();
+        if (!auth.data.user) return navigate("/");
+        const account = await loadAccount(auth.data.user);
+        const selected = account.stores.find((item) => item.role === "owner") || account.stores[0];
+        if (!selected || selected.role !== "owner") return navigate("/dashboard/staff");
+        if (!active) return;
         setStore(selected);
-        setUserName(session.user?.name || "Owner");
-        setSales(JSON.parse(localStorage.getItem(`storetally-${selected.id}-sales`) || "[]"));
-        setProducts(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inventory`) || "[]"));
-        setInquiries(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inquiries`) || "[]"));
-        return;
+        setOwnerProfileName(account.profile.name || "");
+        setOwnerPhone(account.profile.phone || selected.owner_phone || "");
+        setUserName(ownerFirstName(account.profile.name, auth.data.user.user_metadata?.name, auth.data.user.email));
+        await refresh(selected.id);
+        if (!active) return;
+        channel = supabase.channel(`owner-${selected.id}`)
+          .on("postgres_changes", { event: "*", schema: "public", table: "sales", filter: `store_id=eq.${selected.id}` }, () => void refresh(selected.id).catch((error) => toast.error("Could not refresh dashboard", { description: error instanceof Error ? error.message : "Try again." })))
+          .on("postgres_changes", { event: "*", schema: "public", table: "staff_applications", filter: `store_id=eq.${selected.id}` }, () => void refresh(selected.id).catch((error) => toast.error("Could not refresh staff approvals", { description: error instanceof Error ? error.message : "Try again." })))
+          .subscribe();
+        syncInterval = window.setInterval(() => { void refresh(selected.id).catch((error) => toast.error("Could not refresh dashboard", { description: error instanceof Error ? error.message : "Try again." })); }, 15000);
+      } catch (error) {
+        if (active) toast.error("Could not load owner dashboard", { description: error instanceof Error ? error.message : "Try refreshing." });
       }
-      const auth = await supabase.auth.getUser();
-      if (!auth.data.user) return navigate("/");
-      const account = await loadAccount(auth.data.user);
-      const selected = account.stores.find((item) => item.role === "owner") || account.stores[0];
-      if (!selected || selected.role !== "owner") return navigate("/dashboard/staff");
-      setStore(selected); setUserName(account.profile.name);
-      await refresh(selected.id);
-      const channel = supabase.channel(`owner-${selected.id}`).on("postgres_changes", { event: "*", schema: "public", table: "sales", filter: `store_id=eq.${selected.id}` }, () => void refresh(selected.id)).subscribe();
-      return () => { void supabase?.removeChannel(channel); };
     })();
+    return () => {
+      active = false;
+      if (syncInterval) window.clearInterval(syncInterval);
+      if (channel && supabase) void supabase.removeChannel(channel);
+    };
   }, [navigate]);
 
   const refresh = async (storeId: string) => {
@@ -71,8 +110,8 @@ export default function OwnerDashboard() {
       loadCloudRows<Sale>("sales", storeId),
       loadCloudRows<Product>("inventory", storeId),
       loadCloudRows<Inquiry>("inquiries", storeId).catch(() => []),
-      listStaff(storeId).catch(() => []),
-      listStaffApplications(storeId).catch(() => []),
+      listStaff(storeId),
+      listStaffApplications(storeId),
       supabase ? supabase.from("staff_status_logs").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).then(({ data }) => data || []) : Promise.resolve([]),
       supabase ? supabase.from("eod_reconciliations").select("*").eq("store_id", storeId).order("date", { ascending: false }).then(({ data }) => data || []) : Promise.resolve([]),
     ]);
@@ -85,31 +124,7 @@ export default function OwnerDashboard() {
   const inquiriesToday = inquiries.filter((item) => item.created_at?.slice(0, 10) === today()).length;
   const latestStatus = (staffId: string) => statuses.find((row) => row.staff_id === staffId);
   const pendingCount = applications.filter((item) => item.status === "pending").length;
-  const openSettings = () => {
-    if (!store) return;
-    setSettingsName(store.name);
-    setSettingsLocation(store.location);
-    setSettingsPhone(store.owner_phone || "");
-    setSettingsOpen(true);
-  };
-  const saveSettings = async () => {
-    if (!store) return;
-    const patch = { name: settingsName.trim(), location: settingsLocation.trim(), owner_phone: settingsPhone.trim() };
-    if (!patch.name || !patch.location) return toast.error("Store name and location are required");
-    try {
-      if (supabase) {
-        await updateStore(store.id, patch);
-      } else {
-        const session = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as { store?: CloudStore } | null;
-        if (session?.store) localStorage.setItem("storetally_current_session", JSON.stringify({ ...session, store: { ...session.store, ...patch } }));
-      }
-      setStore({ ...store, ...patch });
-      setSettingsOpen(false);
-      toast.success("Store settings saved");
-    } catch (error) {
-      toast.error("Could not save settings", { description: error instanceof Error ? error.message : "Try again." });
-    }
-  };
+  const openSettings = () => setSettingsOpen(true);
 
   const saveSale = async (item: Product, qty: number, price: number, payment: Sale["payment"]) => {
     if (!store || !item) return;
@@ -152,21 +167,24 @@ export default function OwnerDashboard() {
     <div className="dashboard-content">
       {tab === "today" && renderToday()}
       {tab === "inventory" && <Inventory owner store={store} products={products} setProducts={setProducts} staffName={userName} />}
-      {tab === "staff" && <OwnerStaff store={store} staff={staff} applications={applications} statuses={statuses} onReview={async (app, status) => { await reviewStaffApplication(app, status, store.owner_user_id || ""); await refresh(store.id); }} />}
+      {tab === "staff" && <OwnerStaff store={store} staff={staff} applications={applications} statuses={statuses} onReview={async (app, status) => {
+        try {
+          await reviewStaffApplication(app, status);
+          await refresh(store.id);
+        } catch (error) {
+          toast.error("Could not update staff application", { description: error instanceof Error ? error.message : "Try again." });
+        }
+      }} />}
       {tab === "grow" && <Grow sales={sales} inquiries={inquiries} products={products} />}
-      {tab === "report" && <Report sales={sales} staff={staff} statuses={statuses} inquiries={inquiries} products={products} eod={eod} />}
+      {tab === "report" && <Report sales={sales} staff={staff} statuses={statuses} inquiries={inquiries} products={products} eod={eod} currencyCode={store.currency_code || "NGN"} />}
     </div>
     {actionOpen && <CustomerActionSheet onClose={() => setActionOpen(false)} store={store} staffName={userName} products={products} onSaveInquiry={saveCustomerInquiry} onSaveSale={saveCustomerSale} />}
-    {settingsOpen && <div className="modal-layer" onKeyDown={(event) => { if (event.key === "Escape") setSettingsOpen(false); }}>
-      <button type="button" className="sheet-backdrop" aria-label="Close settings" onClick={() => setSettingsOpen(false)} />
-      <section className="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="owner-settings-title" style={{ maxHeight: "88vh", overflowY: "auto" }}>
-        <div className="sheet-header"><div><p className="eyebrow">OWNER SETTINGS</p><h2 id="owner-settings-title">Store profile</h2></div><button type="button" className="icon-button" aria-label="Close settings" onClick={() => setSettingsOpen(false)}>×</button></div>
-        <label className="auth-label">Store name<input value={settingsName} onChange={(event) => setSettingsName(event.target.value)} /></label>
-        <label className="auth-label">Location<input value={settingsLocation} onChange={(event) => setSettingsLocation(event.target.value)} /></label>
-        <label className="auth-label">Phone<input type="tel" value={settingsPhone} onChange={(event) => setSettingsPhone(event.target.value)} /></label>
-        <button type="button" className="primary-button full-button" onClick={() => void saveSettings()}>Save settings</button>
-      </section>
-    </div>}
+    {settingsOpen && <OwnerSettingsPanel store={store} ownerName={ownerProfileName} ownerPhone={ownerPhone} onClose={() => setSettingsOpen(false)} onSaved={(updatedStore, updatedOwnerName, updatedOwnerPhone) => {
+      setStore(updatedStore);
+      setOwnerProfileName(updatedOwnerName);
+      setOwnerPhone(updatedOwnerPhone);
+      setUserName(ownerFirstName(updatedOwnerName));
+    }} />}
   </main>;
 }
 
@@ -185,16 +203,16 @@ function Today({ ownerName, salesTotal, itemsSold, inquiriesToday, staff, latest
   useEffect(() => { if (!supabase) return; void supabase.from("visual_checks").select("*").eq("store_id", store.id).order("created_at", { ascending: false }).then(({ data }) => setVisual(data || [])); }, [store.id]);
   const submitSale = async () => { if (!chosen) return toast.error("Select an item"); const salePrice = Number(price || chosen.price); await onSaveSale(chosen, qty, salePrice, payment); setSaleOpen(false); };
   return <>
-    <div className="page-heading"><div><p className="eyebrow">{new Date().toLocaleDateString()}</p><h1>Good day, {ownerName}</h1></div><button className="outline-button" onClick={onRefresh}>Sync</button></div>
+    <div className="page-heading"><div><p className="eyebrow">{new Date().toLocaleDateString()}</p><h1>{ownerName ? `Good day ${ownerName}` : "Good day"}</h1></div><button className="outline-button" onClick={onRefresh}>Sync</button></div>
     <div className="metric-grid">
-      <div className="metric-card"><span>SALES TODAY</span><strong>{naira(salesTotal)}</strong></div>
+      <div className="metric-card"><span>SALES TODAY</span><strong>{naira(salesTotal, store.currency_code || "NGN")}</strong></div>
       <div className="metric-card"><span>ITEMS SOLD TODAY</span><strong>{itemsSold}</strong></div>
       <div className="metric-card"><span>HOURS OPEN TODAY</span><strong>{new Date().getHours() - 8}h</strong></div>
-      <div className="metric-card"><span>CASH VARIANCE</span><strong>₦0</strong><small>Until EOD is done</small></div>
+      <div className="metric-card"><span>CASH VARIANCE</span><strong>{naira(0, store.currency_code || "NGN")}</strong><small>Until EOD is done</small></div>
     </div>
     <section className="panel"><div className="panel-head"><h2>Staff live status</h2><span>{staffCount} staff</span></div>{staff.length ? staff.map((person) => { const latest = latestStatus(person.id); const status = latest?.status || (person.active ? "on_duty" : "off_duty"); return <div className="person-row" key={person.id}><div className="avatar">{person.name.slice(0, 2).toUpperCase()}</div><div><strong>{person.name}</strong><small>{status === "on_duty" ? "On Duty" : status === "on_break" ? "On Break" : status === "absent" ? "Absent" : "Off Duty"}{latest ? ` since ${new Date(latest.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}</small></div><span className={`status ${status}`}>{status.replace("_", " ")}</span></div>; }) : <Empty action="Invite staff in Staff tab" />}</section>
     <CustomerActionCard onOpen={onOpenCustomerAction} />
-    <section className="panel"><div className="panel-head"><h2>Card B Inquiries</h2><span>{inquiriesToday} today</span></div>{inquiriesToday ? <p className="muted">Customer questions are ready to follow up in Grow.</p> : <Empty action="Log a customer question or record a sale with Card B" />}</section>
+    <section className="panel"><div className="panel-head"><h2>Inquiry &amp; Record Sale</h2><span>{inquiriesToday} today</span></div>{inquiriesToday ? <p className="muted">Customer questions are ready to follow up in Grow.</p> : <Empty action="Log a customer question or record a sale with Card B" />}</section>
     <section className="panel"><div className="panel-head"><h2>Record Sale</h2><button className="primary-button" onClick={() => setSaleOpen(true)}><Plus size={15} /> New Sale</button></div>{saleOpen && <div className="form-grid"><select value={itemId} onChange={(e) => { const item = products.find((row) => row.id === e.target.value); setItemId(e.target.value); setPrice(String(item?.price || 0)); }}>{["", ...products].map((item) => typeof item === "string" ? <option key="" value="">Select item</option> : <option key={item.id} value={item.id}>{item.name}</option>)}</select><input type="number" min="1" value={qty} onChange={(e) => setQty(Number(e.target.value))} placeholder="Qty" /><input type="number" min="0" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Price" /><select value={payment} onChange={(e) => setPayment(e.target.value as Sale["payment"])}><option>Cash</option><option>Transfer</option><option>POS</option></select><button className="primary-button" onClick={() => void submitSale()}>Save Sale</button></div>}</section>
     <section className="panel"><div className="panel-head"><h2>Visual Checks</h2><span>{visual.filter((row) => row.status === "done").length} done</span></div>{visual.length ? visual.slice(0, 6).map((row) => <div className="person-row" key={row.id}><div><strong>{row.location}</strong><small>{new Date(row.created_at).toLocaleTimeString()}</small></div>{row.before_photo && <img className="thumb" src={row.before_photo} alt="Before" />}{row.after_photo && <img className="thumb" src={row.after_photo} alt="After" />}<span className={`status ${row.status}`}>{row.status}</span></div>) : <Empty action="Staff can add visual checks" />}</section>
   </>;
@@ -211,24 +229,24 @@ function Inventory({ owner, store, products, setProducts, staffName }: { owner: 
   const list = products.filter((item) => (!search || `${item.name} ${item.colour} ${item.sku}`.toLowerCase().includes(search.toLowerCase())) && (category === "All" || item.category === category));
   const inputPhoto = async (file?: File) => {
     if (!file) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) return toast.error("Use a JPEG, PNG, or WebP photo for AI analysis.");
-    if (file.size > 5 * 1024 * 1024) return toast.error("Image is too large", { description: "Choose a photo smaller than 5 MB." });
     setAiBusy(true);
     setPhoto("");
     try {
-      const url = supabase ? await uploadProof(store.id, file) : URL.createObjectURL(file);
+      const prepared = await compressInventoryPhoto(file);
+      const url = supabase ? await uploadProof(store.id, prepared) : URL.createObjectURL(prepared);
       setPhoto(url);
       const imageDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read the selected image."));
         reader.onerror = () => reject(reader.error || new Error("Could not read the selected image."));
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(prepared);
       });
       const suggestion = await analyzeClothing.mutateAsync({ imageDataUrl, mode });
       setForm((old) => ({ ...old, name: suggestion.name, category: suggestion.category, size: suggestion.size === "Unknown" ? "" : suggestion.size, colour: suggestion.colour === "Unknown" ? "" : suggestion.colour, qty: String(mode === "shelf" ? suggestion.quantity : 1), notes: suggestion.notes }));
       toast.success("AI suggestions ready", { description: "Review and correct the fields before saving." });
     } catch (error) {
-      toast.error("Could not analyze this photo", { description: error instanceof Error ? error.message : "The AI service is unavailable. You can enter the item details manually." });
+      const message = error instanceof Error ? error.message : "The AI service is unavailable. You can enter the item details manually.";
+      toast.error(message.includes("Photo is too large") ? message : "Could not analyze this photo", { description: message.includes("Photo is too large") ? undefined : message });
     } finally {
       setAiBusy(false);
     }
@@ -239,23 +257,79 @@ function Inventory({ owner, store, products, setProducts, staffName }: { owner: 
   return <>
     <div className="page-heading"><div><p className="eyebrow">STOCK CONTROL</p><h1>AI Powered Snap</h1></div></div>
     <div className="mode-toggle"><button type="button" className={mode === "shelf" ? "active" : ""} disabled={aiBusy} onClick={() => setMode("shelf")}><Camera size={16} /> Shelf Snap</button><button type="button" className={mode === "individual" ? "active" : ""} disabled={aiBusy} onClick={() => setMode("individual")}><Box size={16} /> Individual Snap</button></div>
-    <section className="panel"><label className="upload-box"><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={aiBusy} onChange={(e) => { void inputPhoto(e.target.files?.[0]); e.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Analyzing clothing…" : "Take or upload photo"}</strong><small>{aiBusy ? "AI is identifying visible clothing details" : "AI suggests name, category, colour and size"}</small></label>{photo && <img className="photo-preview" src={photo} alt="Inventory snap" />}
+    <section className="panel"><label className="upload-box"><input type="file" accept="image/*" capture="environment" disabled={aiBusy} onChange={(e) => { void inputPhoto(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Preparing photo and analyzing…" : "Take or upload photo"}</strong><small>{aiBusy ? "Large photos are resized before analysis" : "AI suggests name, category, colour and size"}</small></label>{photo && <img className="photo-preview" src={photo} alt="Inventory snap" />}
       <div className="form-grid">
-        {([["name","Item name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling price"],...(owner ? [["cost","Cost price"] as [string,string]] : []),["qty","Quantity"],["sku","SKU"],["location","Shelf location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{label}</span><input type={["price","cost","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}
+        {([["name","Item name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling price"],...(owner ? [["cost","Cost price"] as [string,string]] : []),["qty","Quantity"],["sku","SKU"],["location","Shelf location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{["price","cost"].includes(key) ? `${label} (${store.currency_code || "NGN"})` : label}</span><input type={["price","cost","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}
         <label className="full"><span>Notes</span><textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
       </div><div className="button-row"><button className="primary-button" onClick={() => void save()}><Check size={15} /> Save All</button><button className="outline-button" onClick={() => setForm({ name: "", category: "Dress", size: "", colour: "", price: "", cost: "", qty: "1", sku: "", location: "", notes: "" })}><Plus size={15} /> Add Another</button></div>
     </section>
-    <section className="panel"><div className="panel-head"><h2>Inventory list</h2><span>{list.length} items</span></div><div className="filter-row"><label><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search inventory" /></label><select value={category} onChange={(e) => setCategory(e.target.value)}>{categories.map((item) => <option key={item}>{item}</option>)}</select></div>{list.length ? list.map((item) => <article className="inventory-row" key={item.id}>{item.image ? <img src={item.image} alt="" /> : <div className="avatar"><Box size={16} /></div>}<div><strong>{item.name}</strong><small>{item.size || "Free Size"} · {item.colour || "Colour"} · {naira(item.price)}</small>{item.quantity <= 3 && <small className="danger">Low stock</small>}</div><div className="qty-controls"><button onClick={() => setProducts(products.map((row) => row.id === item.id ? { ...row, quantity: row.quantity + 1 } : row))}>+</button><b>{item.quantity}</b><button onClick={() => setProducts(products.map((row) => row.id === item.id ? { ...row, quantity: Math.max(0, row.quantity - 1) } : row))}>−</button></div>{owner && <button className="icon-button" title="Delete" onClick={() => void remove(item.id)}><Trash2 size={15} /></button>}</article>) : <Empty action="Take a photo to add the first item" />}</section>
+    <section className="panel"><div className="panel-head"><h2>Inventory list</h2><span>{list.length} items</span></div><div className="filter-row"><label><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search inventory" /></label><select value={category} onChange={(e) => setCategory(e.target.value)}>{categories.map((item) => <option key={item}>{item}</option>)}</select></div>{list.length ? list.map((item) => <article className="inventory-row" key={item.id}>{item.image ? <img src={item.image} alt="" /> : <div className="avatar"><Box size={16} /></div>}<div><strong>{item.name}</strong><small>{item.size || "Free Size"} · {item.colour || "Colour"} · {naira(item.price, store.currency_code || "NGN")}</small>{item.quantity <= 3 && <small className="danger">Low stock</small>}</div><div className="qty-controls"><button onClick={() => setProducts(products.map((row) => row.id === item.id ? { ...row, quantity: row.quantity + 1 } : row))}>+</button><b>{item.quantity}</b><button onClick={() => setProducts(products.map((row) => row.id === item.id ? { ...row, quantity: Math.max(0, row.quantity - 1) } : row))}>−</button></div>{owner && <button className="icon-button" title="Delete" onClick={() => void remove(item.id)}><Trash2 size={15} /></button>}</article>) : <Empty action="Take a photo to add the first item" />}</section>
   </>;
 }
 
 function OwnerStaff({ store, staff, applications, statuses, onReview }: { store: CloudStore; staff: StoreStaff[]; applications: StaffApplication[]; statuses: StatusRow[]; onReview: (app: StaffApplication, status: "approved" | "rejected") => Promise<void> }) {
-  const join = `${window.location.origin}/join`;
-  const copy = () => { navigator.clipboard?.writeText(String((store as any).business_join_code || "")); toast.success("Join code copied"); };
+  const join = `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/join`;
+  const [invitation, setInvitation] = useState<StaffInvitation | null>(null);
+  const [invitationBusy, setInvitationBusy] = useState(false);
+  const [invitationError, setInvitationError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        if (supabase) {
+          const current = await getLatestStaffInvitation(store.id);
+          if (active) setInvitation(current);
+        } else {
+          const saved = JSON.parse(localStorage.getItem(`storetally-${store.id}-invitation`) || "null") as StaffInvitation | null;
+          if (active) setInvitation(saved);
+        }
+      } catch (error) {
+        if (active) setInvitationError(error instanceof Error ? error.message : "Could not load the invitation code.");
+      }
+    })();
+    return () => { active = false; };
+  }, [store.id]);
+
+  const expired = invitation ? Boolean(invitation.revoked_at) || new Date(invitation.expires_at).getTime() <= Date.now() : false;
+  const generate = async () => {
+    setInvitationBusy(true);
+    setInvitationError("");
+    try {
+      if (supabase) {
+        setInvitation(await generateStaffInvitation(store.id));
+      } else {
+        const bytes = crypto.getRandomValues(new Uint8Array(5));
+        const code = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("").toUpperCase();
+        const next = { code, expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() };
+        localStorage.setItem(`storetally-${store.id}-invitation`, JSON.stringify(next));
+        setInvitation(next);
+      }
+      toast.success("New staff invitation code generated");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not generate an invitation code.";
+      setInvitationError(message);
+      toast.error("Could not generate invitation code", { description: message });
+    } finally {
+      setInvitationBusy(false);
+    }
+  };
+  const copy = async () => {
+    if (!invitation?.code || expired) return toast.error(expired ? "This code has expired. Generate a new one." : "Generate an invitation code first.");
+    try {
+      await navigator.clipboard.writeText(invitation.code);
+      toast.success("Join code copied");
+    } catch (error) {
+      toast.error("Could not copy the code", { description: error instanceof Error ? error.message : "Copy it manually instead." });
+    }
+  };
   return <>
-    <div className="page-heading"><div><p className="eyebrow">TEAM</p><h1>Staff</h1></div><button className="primary-button" onClick={copy}>Invite Staff</button></div>
-    <section className="panel"><div className="panel-head"><h2>Join details</h2></div><code>{(store as any).business_join_code || "Join code will appear after migration"}</code><small>{join}</small></section>
-    <section className="panel"><div className="panel-head"><h2>Pending approvals</h2><span>{applications.filter((item) => item.status === "pending").length}</span></div>{applications.filter((item) => item.status === "pending").length ? applications.filter((item) => item.status === "pending").map((app) => <div className="person-row" key={app.id}><div className="avatar">{app.name.slice(0, 2).toUpperCase()}</div><div><strong>{app.name}</strong><small>{app.phone || app.email}</small></div><div className="button-row"><button className="primary-button" onClick={() => void onReview(app, "approved")}>Approve</button><button className="outline-button" onClick={() => void onReview(app, "rejected")}>Reject</button></div></div>) : <Empty action="No staff applications waiting" />}</section>
+    <div className="page-heading"><div><p className="eyebrow">TEAM</p><h1>Staff</h1></div><button className="primary-button" disabled={invitationBusy} onClick={() => void generate()}>{invitationBusy ? "Generating…" : invitation ? "Generate new code" : "Generate invite code"}</button></div>
+    <section className="panel"><div className="panel-head"><h2>Staff invitation</h2></div>
+      {invitation ? <><code>{invitation.code}</code><small>{expired ? "Expired — generate a new code." : `Expires ${new Date(invitation.expires_at).toLocaleString()}`}</small><div className="button-row"><button className="outline-button" disabled={expired} onClick={() => void copy()}>Copy code</button><a className="text-action" href={`${join}?code=${encodeURIComponent(invitation.code)}`}>Open staff join page</a></div></> : <small>No active code yet. Generate one to invite staff.</small>}
+      {invitationError && <p className="danger">{invitationError}</p>}
+    </section>
+    <section className="panel"><div className="panel-head"><h2>Pending approvals</h2><span>{applications.filter((item) => item.status === "pending").length}</span></div>{applications.filter((item) => item.status === "pending").length ? applications.filter((item) => item.status === "pending").map((app) => <div className="person-row" key={app.id}><div className="avatar">{app.name.slice(0, 2).toUpperCase()}</div><div><strong>{app.name}</strong><small>{app.email}</small><small>{store.name} · Joined {new Date(app.created_at).toLocaleDateString()}</small>{app.phone && <small>{app.phone}</small>}</div><div className="button-row"><button className="primary-button" onClick={() => void onReview(app, "approved")}>Approve</button><button className="outline-button" onClick={() => void onReview(app, "rejected")}>Reject</button></div></div>) : <Empty action="No staff applications waiting" />}</section>
     <section className="panel"><div className="panel-head"><h2>Staff list</h2></div>{staff.length ? staff.map((person) => { const latest = statuses.find((row) => row.staff_id === person.id); return <div className="person-row" key={person.id}><div className="avatar">{person.name.slice(0, 2).toUpperCase()}</div><div><strong>{person.name}</strong><small>{person.phone || "No phone"} · {latest?.status?.replace("_", " ") || "Off duty"}</small></div></div>; }) : <Empty action="Invite staff to join this store" />}</section>
   </>;
 }
@@ -268,8 +342,8 @@ function Grow({ sales, inquiries, products }: { sales: Sale[]; inquiries: Inquir
 }
 function SparkIcon() { return <Megaphone size={20} />; }
 
-function Report({ sales, staff, statuses, inquiries, products, eod }: { sales: Sale[]; staff: StoreStaff[]; statuses: StatusRow[]; inquiries: Inquiry[]; products: Product[]; eod: Record<string, unknown>[] }) {
+function Report({ sales, staff, statuses, inquiries, products, eod, currencyCode }: { sales: Sale[]; staff: StoreStaff[]; statuses: StatusRow[]; inquiries: Inquiry[]; products: Product[]; eod: Record<string, unknown>[]; currencyCode: string }) {
   const dates = [...new Set(sales.map((sale) => sale.date))].sort().reverse();
-  return <><div className="page-heading"><div><p className="eyebrow">REPORT</p><h1>Business report</h1></div></div><section className="panel"><h2>Overall daily sales</h2>{dates.length ? dates.map((date) => { const rows = sales.filter((sale) => sale.date === date); const total = rows.reduce((sum, row) => sum + row.amount, 0); const items = rows.reduce((sum, row) => sum + row.quantity, 0); return <div className="grow-row" key={date}><div><strong>{date}</strong><small>{rows.length} orders · {items} items · {naira(total)}</small></div><b>{naira(Number((eod.find((row) => row.date === date) as any)?.variance || 0))}</b></div>; }) : <Empty action="Record a sale to build report history" />}</section><section className="panel"><h2>Sale attendant time and hours</h2>{staff.length ? staff.map((person) => <div className="grow-row" key={person.id}><strong>{person.name}</strong><small>{statuses.filter((row) => row.staff_id === person.id).length} status events</small></div>) : <Empty action="No staff hours logged" />}</section><section className="panel"><h2>Upcoming notifications</h2>{products.filter((item) => item.quantity <= 3).map((item) => <p key={item.id}>Inventory due: {item.name} - qty {item.quantity}</p>)}{inquiries.filter((item) => item.status === "Open").map((item) => <p key={item.id}>Enquiry: {item.what_asked} - open</p>)}{!eod.length && <p>EOD not done: reconciliation history is empty</p>}</section></>;
+  return <><div className="page-heading"><div><p className="eyebrow">REPORT</p><h1>Business report</h1></div></div><section className="panel"><h2>Overall daily sales</h2>{dates.length ? dates.map((date) => { const rows = sales.filter((sale) => sale.date === date); const total = rows.reduce((sum, row) => sum + row.amount, 0); const items = rows.reduce((sum, row) => sum + row.quantity, 0); return <div className="grow-row" key={date}><div><strong>{date}</strong><small>{rows.length} orders · {items} items · {naira(total, currencyCode)}</small></div><b>{naira(Number((eod.find((row) => row.date === date) as any)?.variance || 0), currencyCode)}</b></div>; }) : <Empty action="Record a sale to build report history" />}</section><section className="panel"><h2>Sale attendant time and hours</h2>{staff.length ? staff.map((person) => <div className="grow-row" key={person.id}><strong>{person.name}</strong><small>{statuses.filter((row) => row.staff_id === person.id).length} status events</small></div>) : <Empty action="No staff hours logged" />}</section><section className="panel"><h2>Upcoming notifications</h2>{products.filter((item) => item.quantity <= 3).map((item) => <p key={item.id}>Inventory due: {item.name} - qty {item.quantity}</p>)}{inquiries.filter((item) => item.status === "Open").map((item) => <p key={item.id}>Enquiry: {item.what_asked} - open</p>)}{!eod.length && <p>EOD not done: reconciliation history is empty</p>}</section></>;
 }
 function Empty({ action }: { action: string }) { return <div className="empty-state"><p className="muted">{action}</p></div>; }

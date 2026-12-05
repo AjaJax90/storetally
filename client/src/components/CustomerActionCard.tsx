@@ -51,10 +51,11 @@ type Props = {
   products: CustomerProduct[];
   onSaveInquiry: (inquiry: CustomerInquiry) => Promise<void>;
   onSaveSale: (sale: CustomerSale) => Promise<void>;
+  allowSale?: boolean;
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
-const naira = (value: number) => `₦${Number(value || 0).toLocaleString("en-NG")}`;
+const naira = (value: number, currencyCode = "NGN") => new Intl.NumberFormat("en-NG", { style: "currency", currency: currencyCode, maximumFractionDigits: 0 }).format(Number(value || 0));
 
 export function CustomerActionCard({ onOpen }: { onOpen: () => void }) {
   return <section className="card-b-card">
@@ -68,8 +69,8 @@ export function CustomerActionCard({ onOpen }: { onOpen: () => void }) {
   </section>;
 }
 
-export default function CustomerActionSheet({ onClose, store, staffName, staffId, products, onSaveInquiry, onSaveSale }: Props) {
-  const [tab, setTab] = useState<"inquiry" | "sales">("inquiry");
+export default function CustomerActionSheet({ onClose, store, staffName, staffId, products, onSaveInquiry, onSaveSale, allowSale = true }: Props) {
+  const [saleOpen, setSaleOpen] = useState(false);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [asked, setAsked] = useState("");
@@ -185,11 +186,7 @@ export default function CustomerActionSheet({ onClose, store, staffName, staffId
         <div><p className="eyebrow">CUSTOMER ACTION</p><h2 id="customer-action-title">Inquiry &amp; Record Sale</h2></div>
         <div className="card-b-avatar">{store.name.slice(0, 2).toUpperCase()}</div>
       </div>
-      <div className="action-tabs" role="tablist" aria-label="Customer action">
-        <button type="button" role="tab" aria-selected={tab === "inquiry"} className={tab === "inquiry" ? "active" : ""} onClick={() => setTab("inquiry")}>Inquiry</button>
-        <button type="button" role="tab" aria-selected={tab === "sales"} className={tab === "sales" ? "active" : ""} onClick={() => setTab("sales")}>Sales</button>
-      </div>
-      {tab === "inquiry" ? <div className="action-body">
+      <div className="action-body">
         <p className="action-purpose">Asked but didn’t buy. Capture the demand gap for Grow.</p>
         <label className="auth-label">Name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Customer name" /></label>
         <label className="auth-label">Phone WhatsApp<div className="phone-field"><span>+234</span><input value={phone} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} inputMode="tel" placeholder="0813..." /></div><button type="button" className="whatsapp-fill" onClick={openWhatsApp}>Open WhatsApp chat</button></label>
@@ -199,19 +196,21 @@ export default function CustomerActionSheet({ onClose, store, staffName, staffId
         <button type="button" className="quick-photo" disabled={photoBusy} onClick={() => enquiryFileRef.current?.click()}><Camera size={16} /> {photoBusy ? "Uploading photo…" : photo ? "Retake item photo" : "Snap or upload item photo"}<span>{photoBusy ? "Please wait" : "Optional"}</span></button>
         <label className="auth-label">Follow-up<select value={followUp} onChange={(event) => setFollowUp(event.target.value)}><option>Yes — Call back tomorrow</option><option>Yes — When restocked</option><option>No</option></select></label>
         <button type="button" className="primary-button full-button" disabled={saving || photoBusy} onClick={() => void saveInquiry()}>{saving ? "Saving…" : "Save Inquiry"}</button>
-      </div> : <div className="action-body">
+        {allowSale && <button type="button" className="outline-button full-button" aria-expanded={saleOpen} onClick={() => setSaleOpen((open) => !open)}>{saleOpen ? "Hide sale details" : "Record a sale from this inquiry"}</button>}
+        {saleOpen && allowSale && <>
         <div className="history-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search inventory" /></div>
-        <div className="sale-product-list card-b-products">{productsList.map((product) => <button type="button" className={selected?.id === product.id ? "selected" : ""} key={product.id} onClick={() => { setSelected(product); setQuantity(1); }}><img src={product.image || ""} alt={product.name} /><span><strong>{product.name}</strong><small>{product.size || product.category || "Clothing"} · {naira(product.price)} · {product.quantity} left</small></span>{selected?.id === product.id && <Check size={15} />}</button>)}</div>
+        <div className="sale-product-list card-b-products">{productsList.map((product) => <button type="button" className={selected?.id === product.id ? "selected" : ""} key={product.id} onClick={() => { setSelected(product); setQuantity(1); }}><img src={product.image || ""} alt={product.name} /><span><strong>{product.name}</strong><small>{product.size || product.category || "Clothing"} · {naira(product.price, store.currency_code || "NGN")} · {product.quantity} left</small></span>{selected?.id === product.id && <Check size={15} />}</button>)}</div>
         {!productsList.length && <p className="muted">No matching stock available.</p>}
         {selected && <>
-          <div className="quantity-row"><span>{selected.name} · {naira(selected.price)} each</span><div className="stepper large"><button type="button" aria-label="Decrease quantity" onClick={() => setQuantity((value) => Math.max(1, value - 1))}><Minus size={15} /></button><b>{quantity}</b><button type="button" aria-label="Increase quantity" disabled={quantity >= selected.quantity} onClick={() => setQuantity((value) => Math.min(selected.quantity, value + 1))}><Plus size={15} /></button></div></div>
+          <div className="quantity-row"><span>{selected.name} · {naira(selected.price, store.currency_code || "NGN")} each</span><div className="stepper large"><button type="button" aria-label="Decrease quantity" onClick={() => setQuantity((value) => Math.max(1, value - 1))}><Minus size={15} /></button><b>{quantity}</b><button type="button" aria-label="Increase quantity" disabled={quantity >= selected.quantity} onClick={() => setQuantity((value) => Math.min(selected.quantity, value + 1))}><Plus size={15} /></button></div></div>
           <div className="payment-pills">{(["Cash", "Transfer", "POS", "Debt"] as const).map((value) => <button type="button" className={payment === value ? "selected" : ""} key={value} onClick={() => setPayment(value)}>{value}</button>)}</div>
-          <div className="sale-total"><span>Amount</span><strong>{naira(selected.price * quantity)}</strong></div>
+          <div className="sale-total"><span>Amount</span><strong>{naira(selected.price * quantity, store.currency_code || "NGN")}</strong></div>
           <label className="auth-label">Customer name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Customer name" /></label>
           <label className="auth-label">Phone WhatsApp<div className="phone-field"><span>+234</span><input value={phone} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} inputMode="tel" placeholder="0813..." /></div></label>
-          <button type="button" className="primary-button full-button" disabled={saving} onClick={() => void saveSale()}>{saving ? "Saving…" : `Complete Sale ${naira(selected.price * quantity)}`}</button>
+          <button type="button" className="primary-button full-button" disabled={saving} onClick={() => void saveSale()}>{saving ? "Saving…" : `Complete Sale ${naira(selected.price * quantity, store.currency_code || "NGN")}`}</button>
         </>}
-      </div>}
+        </>}
+      </div>
     </section>
   </div>;
 }

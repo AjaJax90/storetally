@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
-import { Box, Camera, Check, Clock3, Image as ImageIcon, LogOut, Plus, Search, ShoppingBag } from "lucide-react";
-import { listStaff, loadAccount, loadCloudRows, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StoreStaff } from "@/lib/supabase";
+import { Box, Camera, Check, Clock3, FileText, Image as ImageIcon, LogOut, Plus, Search, ShoppingBag } from "lucide-react";
+import { getStaffApplicationForUser, listStaff, loadAccount, loadCloudRows, loadStorePreferences, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StaffPermissions, type StoreStaff } from "@/lib/supabase";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
+import { compressInventoryPhoto } from "@/lib/inventoryPhoto";
 import { trpc } from "@/lib/trpc";
 
-type Tab = "today" | "inventory" | "inquiries" | "visual";
+type Tab = "today" | "inventory" | "inquiries" | "visual" | "report";
 type Sale = { id: string; date: string; item: string; quantity: number; amount: number; payment: "Cash" | "Transfer" | "POS" | "Debt"; staff: string; staff_id?: string; inventory_id?: string; customer?: string; phone?: string };
 type Product = { id: string; name: string; size?: string; category?: string; colour?: string; price: number; quantity: number; image?: string; sku?: string; location?: string; notes?: string; added_by?: string };
 type Inquiry = CustomerInquiry & { sale_id?: string };
 type StatusRow = { id: string; store_id: string; staff_id: string; status: "on_duty" | "on_break" | "off_duty" | "absent"; created_at: string; cash_handled?: number | null };
 
 const today = () => new Date().toISOString().slice(0, 10);
-const naira = (value: number) => `₦${Number(value || 0).toLocaleString("en-NG")}`;
+const naira = (value: number, currencyCode = "NGN") => new Intl.NumberFormat("en-NG", { style: "currency", currency: currencyCode, maximumFractionDigits: 0 }).format(Number(value || 0));
+const defaultPermissions: StaffPermissions = { can_add_inventory: true, can_record_sales: true, can_view_reports: false };
 
 export default function StaffDashboard() {
   const [, navigate] = useLocation();
@@ -26,19 +28,23 @@ export default function StaffDashboard() {
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [statuses, setStatuses] = useState<StatusRow[]>([]);
   const [actionOpen, setActionOpen] = useState(false);
+  const [staffPermissions, setStaffPermissions] = useState(defaultPermissions);
 
   useEffect(() => {
     void (async () => {
       if (!supabase) {
         const demo = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as {
           user?: { id?: string; name?: string; email?: string; role?: "owner" | "staff" };
-          store?: { id?: string; name?: string; location?: string; owner_phone?: string };
+          store?: { id?: string; name?: string; location?: string; store_phone?: string; description?: string; currency_code?: string; owner_phone?: string };
         } | null;
         if (demo?.user?.role !== "staff" || !demo.store?.id) return navigate("/");
         const selected: CloudStore = {
           id: demo.store.id,
           name: demo.store.name || "Store",
           location: demo.store.location || "",
+          store_phone: demo.store.store_phone,
+          description: demo.store.description,
+          currency_code: demo.store.currency_code || "NGN",
           owner_phone: demo.store.owner_phone,
           role: "staff",
         };
@@ -56,6 +62,8 @@ export default function StaffDashboard() {
         setSales(JSON.parse(localStorage.getItem(`storetally-${selected.id}-sales`) || "[]") as Sale[]);
         setProducts(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inventory`) || "[]") as Product[]);
         setInquiries(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inquiries`) || "[]") as Inquiry[]);
+        const demoSettings = JSON.parse(localStorage.getItem(`storetally-${selected.id}-settings`) || "null") as { staff_permissions?: StaffPermissions } | null;
+        setStaffPermissions({ ...defaultPermissions, ...demoSettings?.staff_permissions });
         return;
       }
       const auth = await supabase.auth.getUser();
@@ -64,11 +72,15 @@ export default function StaffDashboard() {
       const selected = account.stores.find((item) => item.role === "staff") || account.stores[0];
       if (!selected) return navigate("/");
       if (selected.role !== "staff") return navigate("/dashboard/owner");
+      const application = await getStaffApplicationForUser(auth.data.user.id);
+      if (application?.store_id === selected.id && application.status !== "approved") return navigate("/");
       setStore(selected); setProfileName(account.profile.name);
       const staffRows = await listStaff(selected.id);
       const person = staffRows.find((row) => row.auth_user_id === auth.data.user!.id);
-      if (!person) return navigate("/");
+      if (!person?.active) return navigate("/");
       setStaff(person);
+      const preferences = await loadStorePreferences(selected.id);
+      setStaffPermissions(preferences.staff_permissions);
       await refresh(selected.id);
     })();
   }, [navigate]);
@@ -114,6 +126,7 @@ export default function StaffDashboard() {
   };
   const saveCustomerSale = async (sale: CustomerSale) => {
     if (!store || !staff) throw new Error("Staff session is unavailable.");
+    if (!staffPermissions.can_record_sales) throw new Error("Your owner has disabled sales recording for staff.");
     const product = products.find((item) => item.id === sale.inventory_id);
     if (!product || product.quantity < sale.quantity) throw new Error("This item no longer has enough stock. Refresh and try again.");
     const savedSale = { ...sale, staff: staff.name, staff_id: staff.id };
@@ -134,21 +147,26 @@ export default function StaffDashboard() {
     <header className="dashboard-header"><div><p className="eyebrow">STAFF DASHBOARD</p><h1>{store.name}</h1></div><button className="icon-button" title="Sign out" onClick={async () => { await signOut(); localStorage.removeItem("storetally_current_session"); localStorage.removeItem("current_store_id"); navigate("/"); }}><LogOut size={18} /></button></header>
     <nav className="dashboard-tabs">{([
       ["today", Clock3, "My Today"], ["inventory", Box, "Inventory"], ["inquiries", ShoppingBag, "Inquiries"], ["visual", Camera, "Visual Check"],
-    ] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={16} /><span>{label}</span></button>)}</nav>
+    ] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={16} /><span>{label}</span></button>)}
+      {staffPermissions.can_view_reports && <button className={tab === "report" ? "active" : ""} onClick={() => setTab("report")}><FileText size={16} /><span>Reports</span></button>}
+    </nav>
     <div className="dashboard-content">
       {tab === "today" && <section>
         <div className="page-heading"><div><p className="eyebrow">{new Date().toLocaleDateString()}</p><h1>Hello, {profileName}</h1></div></div>
-        <div className="metric-grid"><div className="metric-card"><span>MY SALES TODAY</span><strong>{naira(mySales.reduce((sum, row) => sum + row.amount, 0))}</strong></div><div className="metric-card"><span>MY ITEMS SOLD</span><strong>{mySales.reduce((sum, row) => sum + row.quantity, 0)}</strong></div><div className="metric-card"><span>MY STATUS</span><strong>{statusLabel}</strong></div></div>
+        <div className="metric-grid"><div className="metric-card"><span>MY SALES TODAY</span><strong>{naira(mySales.reduce((sum, row) => sum + row.amount, 0), store.currency_code || "NGN")}</strong></div><div className="metric-card"><span>MY ITEMS SOLD</span><strong>{mySales.reduce((sum, row) => sum + row.quantity, 0)}</strong></div><div className="metric-card"><span>MY STATUS</span><strong>{statusLabel}</strong></div></div>
         <CustomerActionCard onOpen={() => setActionOpen(true)} />
         <section className="panel"><div className="panel-head"><h2>Shift status</h2><span>{statusLabel}</span></div>{myStatus === "off_duty" || myStatus === "absent" ? <button className="primary-button full-button" onClick={() => void logStatus("on_duty").catch((error) => toast.error(error.message))}>Check In - Start Duty</button> : <div className="button-row"><button className="outline-button" onClick={() => void logStatus("on_break").catch((error) => toast.error(error.message))}>Go on Break</button><button className="outline-button" onClick={() => void logStatus("on_duty").catch((error) => toast.error(error.message))}>Back from Break</button><button className="primary-button" onClick={() => void checkOut().catch((error) => toast.error(error.message))}>Check Out - End Duty</button></div>}</section>
-        <StaffSale store={store} staff={staff} profileName={profileName} products={products} onSaved={async (sale) => { if (supabase) { await upsertCloudRows("sales", store.id, [sale]); await refresh(store.id); } else { const next = [sale, ...sales]; setSales(next); localStorage.setItem(`storetally-${store.id}-sales`, JSON.stringify(next)); } }} />
-        <button className="primary-button full-button" onClick={async () => { try { const ids = await loadCloudRows<Sale>("sales", store.id); const expected = ids.filter((row) => row.date === today()).reduce((sum, row) => sum + row.amount, 0); const cash = window.prompt("Cash Counted (NGN)") || "0"; await supabase!.from("eod_reconciliations").upsert({ store_id: store.id, date: today(), staff_id: staff.id, expected_total: expected, cash_counted: Number(cash), transfer_total: 0, pos_total: 0, variance: Number(cash) - ids.filter((row) => row.date === today() && row.payment === "Cash").reduce((sum, row) => sum + row.amount, 0), notes: "" }, { onConflict: "store_id,date" }); toast.success("End of day saved"); } catch (error) { toast.error(error instanceof Error ? error.message : "Could not save EOD"); } }}><Check size={16} /> End of Day</button>
+        {staffPermissions.can_record_sales
+          ? <StaffSale store={store} staff={staff} profileName={profileName} products={products} onSaved={async (sale) => { if (supabase) { await upsertCloudRows("sales", store.id, [sale]); await refresh(store.id); } else { const next = [sale, ...sales]; setSales(next); localStorage.setItem(`storetally-${store.id}-sales`, JSON.stringify(next)); } }} />
+          : <section className="panel"><h2>Record Sale</h2><p className="muted">Your owner has disabled sales recording for staff.</p></section>}
+        <button className="primary-button full-button" onClick={async () => { try { const ids = await loadCloudRows<Sale>("sales", store.id); const expected = ids.filter((row) => row.date === today()).reduce((sum, row) => sum + row.amount, 0); const cash = window.prompt(`Cash Counted (${store.currency_code || "NGN"})`) || "0"; await supabase!.from("eod_reconciliations").upsert({ store_id: store.id, date: today(), staff_id: staff.id, expected_total: expected, cash_counted: Number(cash), transfer_total: 0, pos_total: 0, variance: Number(cash) - ids.filter((row) => row.date === today() && row.payment === "Cash").reduce((sum, row) => sum + row.amount, 0), notes: "" }, { onConflict: "store_id,date" }); toast.success("End of day saved"); } catch (error) { toast.error(error instanceof Error ? error.message : "Could not save EOD"); } }}><Check size={16} /> End of Day</button>
       </section>}
-      {tab === "inventory" && <StaffInventory store={store} staff={staff} products={products} setProducts={setProducts} />}
+      {tab === "inventory" && <StaffInventory store={store} staff={staff} products={products} setProducts={setProducts} canAddInventory={staffPermissions.can_add_inventory} />}
       {tab === "inquiries" && <StaffInquiries inquiries={inquiries} onOpenAction={() => setActionOpen(true)} />}
       {tab === "visual" && <VisualCheck store={store} staff={staff} />}
+      {tab === "report" && staffPermissions.can_view_reports && <StaffReports sales={sales} currencyCode={store.currency_code || "NGN"} />}
     </div>
-    {actionOpen && <CustomerActionSheet onClose={() => setActionOpen(false)} store={store} staffName={staff.name} staffId={staff.id} products={products} onSaveInquiry={saveCustomerInquiry} onSaveSale={saveCustomerSale} />}
+    {actionOpen && <CustomerActionSheet onClose={() => setActionOpen(false)} store={store} staffName={staff.name} staffId={staff.id} products={products} onSaveInquiry={saveCustomerInquiry} onSaveSale={saveCustomerSale} allowSale={staffPermissions.can_record_sales} />}
   </main>;
 }
 
@@ -158,36 +176,45 @@ function StaffSale({ store, staff, profileName, products, onSaved }: { store: Cl
   return <section className="panel"><div className="panel-head"><h2>Record Sale</h2></div><div className="form-grid"><select value={itemId} onChange={(e) => { setItemId(e.target.value); setPrice(String(products.find((item) => item.id === e.target.value)?.price || 0)); }}><option value="">Select item</option>{products.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><input type="number" min="1" value={qty} onChange={(e) => setQty(Number(e.target.value))} /><input type="number" min="0" value={price} onChange={(e) => setPrice(e.target.value)} /><select value={payment} onChange={(e) => setPayment(e.target.value as Sale["payment"])}><option>Cash</option><option>Transfer</option><option>POS</option></select><button className="primary-button" disabled={!selected} onClick={() => void onSaved({ id: crypto.randomUUID(), date: today(), item: selected!.name, quantity: qty, amount: Number(price) * qty, payment, staff: profileName, staff_id: staff.id }).then(() => toast.success("Sale recorded"))}>Save Sale</button></div></section>;
 }
 
-function StaffInventory({ store, staff, products, setProducts }: { store: CloudStore; staff: StoreStaff; products: Product[]; setProducts: (updater: Product[] | ((prev: Product[]) => Product[])) => void }) {
+function StaffReports({ sales, currencyCode }: { sales: Sale[]; currencyCode: string }) {
+  const dates = [...new Set(sales.map((sale) => sale.date))].sort().reverse();
+  return <><div className="page-heading"><div><p className="eyebrow">REPORTS</p><h1>Store sales</h1></div></div><section className="panel"><h2>Daily sales</h2>{dates.length ? dates.map((date) => {
+    const rows = sales.filter((sale) => sale.date === date);
+    return <div className="grow-row" key={date}><strong>{date}</strong><span>{rows.length} sales · {naira(rows.reduce((total, row) => total + row.amount, 0), currencyCode)}</span></div>;
+  }) : <p className="muted">No sales recorded yet.</p>}</section></>;
+}
+
+function StaffInventory({ store, staff, products, setProducts, canAddInventory }: { store: CloudStore; staff: StoreStaff; products: Product[]; setProducts: (updater: Product[] | ((prev: Product[]) => Product[])) => void; canAddInventory: boolean }) {
   const [photo, setPhoto] = useState(""); const [search, setSearch] = useState(""); const [mode, setMode] = useState<"shelf" | "individual">("shelf"); const [aiBusy, setAiBusy] = useState(false); const [form, setForm] = useState({ name: "", category: "Dress", size: "", colour: "", price: "", qty: "1", sku: "", location: "", notes: "" });
   const analyzeClothing = trpc.inventory.analyzeClothing.useMutation();
   const savePhoto = async (file?: File) => {
     if (!file) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) return toast.error("Use a JPEG, PNG, or WebP photo for AI analysis.");
-    if (file.size > 5 * 1024 * 1024) return toast.error("Image is too large", { description: "Choose a photo smaller than 5 MB." });
+    if (!canAddInventory) return toast.error("Your owner has disabled inventory updates for staff.");
     setAiBusy(true);
     setPhoto("");
     try {
-      const url = supabase ? await uploadProof(store.id, file) : URL.createObjectURL(file);
+      const prepared = await compressInventoryPhoto(file);
+      const url = supabase ? await uploadProof(store.id, prepared) : URL.createObjectURL(prepared);
       setPhoto(url);
       const imageDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read the selected image."));
         reader.onerror = () => reject(reader.error || new Error("Could not read the selected image."));
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(prepared);
       });
       const suggestion = await analyzeClothing.mutateAsync({ imageDataUrl, mode });
       setForm((old) => ({ ...old, name: suggestion.name, category: suggestion.category, size: suggestion.size === "Unknown" ? "" : suggestion.size, colour: suggestion.colour === "Unknown" ? "" : suggestion.colour, qty: String(mode === "shelf" ? suggestion.quantity : 1), notes: suggestion.notes }));
       toast.success("AI suggestions ready", { description: "Review and correct the fields before saving." });
     } catch (error) {
-      toast.error("Could not analyze this photo", { description: error instanceof Error ? error.message : "The AI service is unavailable. You can enter the item details manually." });
+      const message = error instanceof Error ? error.message : "The AI service is unavailable. You can enter the item details manually.";
+      toast.error(message.includes("Photo is too large") ? message : "Could not analyze this photo", { description: message.includes("Photo is too large") ? undefined : message });
     } finally {
       setAiBusy(false);
     }
   };
-  const save = async () => { if (!form.name.trim()) return toast.error("Item name is required"); const item = { id: crypto.randomUUID(), name: form.name, category: form.category, size: form.size, colour: form.colour, price: Number(form.price || 0), quantity: Number(form.qty || 1), sku: form.sku, location: form.location, notes: form.notes, image: photo, added_by: staff.name }; if (supabase) await upsertCloudRows("inventory", store.id, [item]); else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([item, ...products])); setProducts((old) => [item, ...old]); toast.success("Item added - owner can see it now"); };
+  const save = async () => { if (!canAddInventory) return toast.error("Your owner has disabled inventory updates for staff."); if (!form.name.trim()) return toast.error("Item name is required"); const item = { id: crypto.randomUUID(), name: form.name, category: form.category, size: form.size, colour: form.colour, price: Number(form.price || 0), quantity: Number(form.qty || 1), sku: form.sku, location: form.location, notes: form.notes, image: photo, added_by: staff.name }; if (supabase) await upsertCloudRows("inventory", store.id, [item]); else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([item, ...products])); setProducts((old) => [item, ...old]); toast.success("Item added - owner can see it now"); };
   const list = products.filter((item) => !search || `${item.name} ${item.colour} ${item.sku}`.toLowerCase().includes(search.toLowerCase()));
-  return <><div className="page-heading"><div><p className="eyebrow">INVENTORY</p><h1>AI Powered Snap</h1></div></div><div className="mode-toggle"><button type="button" className={mode === "shelf" ? "active" : ""} disabled={aiBusy} onClick={() => setMode("shelf")}><Camera size={16} /> Shelf Snap</button><button type="button" className={mode === "individual" ? "active" : ""} disabled={aiBusy} onClick={() => setMode("individual")}><Box size={16} /> Individual Snap</button></div><section className="panel"><label className="upload-box"><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={aiBusy} onChange={(e) => { void savePhoto(e.target.files?.[0]); e.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Analyzing clothing…" : "Take or upload photo"}</strong><small>{aiBusy ? "AI is identifying visible clothing details" : "AI suggests name, category, colour and size"}</small></label>{photo && <img className="photo-preview" src={photo} alt="Detected item" />}<div className="form-grid">{([["name","Name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling Price"],["qty","Qty"],["sku","SKU"],["location","Shelf Location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{label}</span><input type={["price","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}</div><button className="primary-button full-button" onClick={() => void save()}><Check size={15} /> Save Item</button></section><section className="panel"><div className="history-search"><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search inventory" /></div>{list.map((item) => <div className="inventory-row" key={item.id}>{item.image && <img src={item.image} alt="" />}<div><strong>{item.name}</strong><small>{item.size} · {item.colour} · {naira(item.price)} · Qty {item.quantity}</small>{item.added_by && <small>Added by {item.added_by}</small>}</div></div>)}</section></>;
+  return <><div className="page-heading"><div><p className="eyebrow">INVENTORY</p><h1>AI Powered Snap</h1></div></div>{!canAddInventory && <section className="panel"><p className="muted">Your owner has disabled inventory updates for staff.</p></section>}<div className="mode-toggle"><button type="button" className={mode === "shelf" ? "active" : ""} disabled={aiBusy || !canAddInventory} onClick={() => setMode("shelf")}><Camera size={16} /> Shelf Snap</button><button type="button" className={mode === "individual" ? "active" : ""} disabled={aiBusy || !canAddInventory} onClick={() => setMode("individual")}><Box size={16} /> Individual Snap</button></div><section className="panel"><label className="upload-box"><input type="file" accept="image/*" capture="environment" disabled={aiBusy || !canAddInventory} onChange={(e) => { void savePhoto(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Preparing photo and analyzing…" : "Take or upload photo"}</strong><small>{aiBusy ? "Large photos are resized before analysis" : "AI suggests name, category, colour and size"}</small></label>{photo && <img className="photo-preview" src={photo} alt="Detected item" />}<div className="form-grid">{([["name","Name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling Price"],["qty","Qty"],["sku","SKU"],["location","Shelf Location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{label}</span><input disabled={!canAddInventory} type={["price","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}</div><button className="primary-button full-button" disabled={!canAddInventory} onClick={() => void save()}><Check size={15} /> Save Item</button></section><section className="panel"><div className="history-search"><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search inventory" /></div>{list.map((item) => <div className="inventory-row" key={item.id}>{item.image && <img src={item.image} alt="" />}<div><strong>{item.name}</strong><small>{item.size} · {item.colour} · {naira(item.price, store.currency_code || "NGN")} · Qty {item.quantity}</small>{item.added_by && <small>Added by {item.added_by}</small>}</div></div>)}</section></>;
 }
 
 function StaffInquiries({ inquiries, onOpenAction }: { inquiries: Inquiry[]; onOpenAction: () => void }) {

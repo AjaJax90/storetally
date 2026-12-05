@@ -85,7 +85,14 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
   const logoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).has("staff_pending")) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("staff_invite_expired")) {
+      toast.error("This code is expired. Ask the owner for a new code.");
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (params.has("staff_invite_invalid")) {
+      toast.error("This code is not valid. Check the code and try again.");
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (params.has("staff_pending")) {
       toast.info("Staff application submitted", { description: "You can sign in to the staff dashboard after the owner approves your application." });
       window.history.replaceState({}, "", window.location.pathname);
     }
