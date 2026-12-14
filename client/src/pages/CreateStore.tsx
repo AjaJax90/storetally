@@ -1,75 +1,121 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Check, Plus } from "lucide-react";
+import { ArrowLeft, ImagePlus, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { createBusinessForUser, getStaffApplicationForUser, loadAccount, supabase, supabaseConfigured, type CloudAccount, type CloudStore } from "@/lib/supabase";
-import LiveCameraCapture from "@/components/LiveCameraCapture";
+import { createBusinessForUser, getStaffApplicationForUser, loadAccount, supabase, supabaseConfigured, type CloudAccount } from "@/lib/supabase";
 import { useLocation } from "wouter";
+import { dashboardPathForRole } from "@/lib/roleAccess";
 
-const suggestions = ["Wuse II", "Garki", "Gwarinpa", "Lekki", "Wuse Market", "Kubwa", "Onitsha", "Yaba", "Ibadan", "Computer Village"];
-const cities = ["Abuja", "Lagos", "Onitsha", "Kano", "Port Harcourt", "Ibadan", "Enugu"];
-const joinLocation = (place: string, city: string) => [place.trim(), city.trim()].filter(Boolean).join(", ");
+const businessCategories = [
+  "Clothing & Apparel",
+  "Grocery & Supermarket",
+  "Beauty & Cosmetics",
+  "Food & Restaurant",
+  "Electronics",
+  "Pharmacy & Healthcare",
+  "Home & Furniture",
+  "General Retail",
+  "Other",
+];
+const MAX_LOGO_SIZE = 3 * 1024 * 1024;
 
 export default function CreateStore() {
   const [, navigate] = useLocation();
   const [account, setAccount] = useState<CloudAccount>();
-  const [stores, setStores] = useState<CloudStore[]>([]);
   const [name, setName] = useState("");
-  const [place, setPlace] = useState("");
-  const [city, setCity] = useState("");
+  const [category, setCategory] = useState("");
   const [phone, setPhone] = useState("");
-  const [selfie, setSelfie] = useState<string>();
+  const [address, setAddress] = useState("");
+  const [logo, setLogo] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const logoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!supabaseConfigured || !supabase) { navigate("/"); return; }
+    if (!supabaseConfigured || !supabase) {
+      navigate("/");
+      return;
+    }
+    let active = true;
     void loadAccount().then(async (next) => {
-      if (!next.stores.some((store) => store.role === "owner") && next.stores.some((store) => store.role === "staff")) {
-        navigate("/dashboard/staff");
+      if (!active) return;
+      if (!next.stores.some((store) => store.role === "owner") && next.stores.length) {
+        navigate(dashboardPathForRole(next.stores[0]?.role) || "/");
         return;
       }
-      if (!next.stores.length) {
+      if (!next.stores.some((store) => store.role === "owner") && !next.stores.length) {
         const application = await getStaffApplicationForUser(next.authUser.id);
-        if (application || next.authUser.user_metadata?.staffRole) {
+        if (!active) return;
+        if (application) {
           navigate("/?staff_pending=1");
           return;
         }
       }
       setAccount(next);
-      setStores(next.stores);
       setPhone(next.profile.phone || "");
-    }).catch(() => navigate("/"));
-    return () => streamRef.current?.getTracks().forEach((track) => track.stop());
+    }).catch((error) => {
+      if (active) {
+        toast.error("Could not load your owner account", { description: error instanceof Error ? error.message : "Please sign in again." });
+        navigate("/");
+      }
+    });
+    return () => { active = false; };
   }, [navigate]);
 
-  const openCamera = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) return toast.error("Live camera is unavailable", { description: "Open StoreTally on a camera-enabled phone or browser." });
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-      streamRef.current = stream; setCameraOpen(true);
-      window.setTimeout(() => { if (videoRef.current) { videoRef.current.srcObject = stream; void videoRef.current.play(); } }, 0);
-    } catch { toast.error("Camera permission needed", { description: "Allow camera access for your live KYC selfie." }); }
-  };
-  const capture = () => {
-    const video = videoRef.current; if (!video) return;
-    const canvas = document.createElement("canvas"); canvas.width = video.videoWidth || 720; canvas.height = video.videoHeight || 960;
-    const ctx = canvas.getContext("2d"); if (!ctx) return; ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob((blob) => { if (blob) setSelfie(URL.createObjectURL(blob)); streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; setCameraOpen(false); }, "image/jpeg", 0.9);
-  };
-  const submit = async () => {
-    if (!account) return;
-    if (!name.trim() || place.trim().length < 3) return toast.error("Enter your shop location", { description: "Add a business name and a location with at least 3 characters." });
-    setBusy(true);
-    try {
-      const created = await createBusinessForUser(account.authUser.id, { name: name.trim(), location: joinLocation(place, city), ownerPhone: phone });
-      setStores((current) => [...current, created]);
-      toast.success("Business created", { description: selfie ? "Live KYC selfie captured." : "Your business is ready." });
-      navigate("/dashboard");
-    } catch (error) { toast.error("Could not create business", { description: error instanceof Error ? error.message : "Try again." }); }
-    finally { setBusy(false); }
+  const selectLogo = (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return toast.error("Choose an image file for your business logo.");
+    if (file.size > MAX_LOGO_SIZE) return toast.error("Logo file is too large", { description: "Choose an image under 3 MB." });
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setLogo(reader.result);
+      else toast.error("Could not read the logo file.");
+    };
+    reader.onerror = () => toast.error("Could not read the logo file.");
+    reader.readAsDataURL(file);
   };
 
-  return <main className="auth-page create-store-page"><section className="auth-card create-store-card"><div className="auth-brand"><div className="brand-mark">ST</div><div><strong>Set up your business</strong><span>{account?.authUser.email || "StoreTally"}</span></div></div><p className="auth-intro">Create your first shop, or add another business to this account.</p>{stores.length > 0 && <div className="create-store-existing"><p className="settings-section-label">Your businesses</p>{stores.map((store) => <button className="business-option" key={store.id} onClick={() => navigate("/dashboard")}><span><strong>{store.name}</strong><small>{store.location}</small></span><Check size={15} /></button>)}</div>}<label className="auth-label">Business name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="CJ Love Boutique" /></label><div className="location-fields"><label className="auth-label">Store Location / Market<input required minLength={3} value={place} onChange={(e) => setPlace(e.target.value)} placeholder="e.g., Wuse Market, Shop 12, Kubwa, Onitsha Main Market, Yaba" /></label><div className="location-pills">{suggestions.map((item) => <button type="button" key={item} onClick={() => setPlace(item)}>{item}</button>)}</div><label className="auth-label">City/State <span className="optional-label">Optional</span><input list="create-store-cities" value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g., Abuja, Lagos, Onitsha" /><datalist id="create-store-cities">{cities.map((item) => <option key={item} value={item} />)}</datalist></label></div><label className="auth-label">Owner WhatsApp <span className="optional-label">Optional</span><input value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="0813..." /></label><div className="kyc-capture"><div>{selfie ? <img src={selfie} alt="Live KYC selfie preview" /> : <span><Camera size={20} /></span>}<div><strong>Live KYC selfie</strong><small>Gallery uploads are disabled.</small></div></div><button className="outline-button" onClick={() => setCameraOpen(true)}>{selfie ? "Retake selfie" : "Capture live selfie"}</button></div><button className="primary-button full-button" disabled={busy} onClick={submit}><Plus size={16} /> {busy ? "Creating..." : "Create business & continue"}</button><button className="text-action create-store-dashboard" onClick={() => navigate("/dashboard")}>Continue to dashboard</button></section>{cameraOpen && <LiveCameraCapture title="KYC selfie" onConfirm={(file) => { setSelfie(URL.createObjectURL(file)); }} onClose={() => setCameraOpen(false)} />}</main>;
+  const submit = async () => {
+    if (!account || busy) return;
+    if (!name.trim() || !category || !phone.trim() || !address.trim()) {
+      return toast.error("Complete the business name, category, phone number, and address.");
+    }
+    setBusy(true);
+    try {
+      const created = await createBusinessForUser({
+        name,
+        category,
+        phone,
+        location: address,
+        logoBase64: logo,
+      });
+      localStorage.setItem("current_store_id", created.id);
+      toast.success(account.stores.some((store) => store.role === "owner") ? "Business added" : "First business registered");
+      navigate("/dashboard/owner");
+    } catch (error) {
+      toast.error("Could not register business", { description: error instanceof Error ? error.message : "Try again." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const hasOwnerBusinesses = account?.stores.some((store) => store.role === "owner") || false;
+  return <main className="auth-page create-store-page">
+    <section className="auth-card create-store-card">
+      <button type="button" className="text-action" onClick={() => navigate(hasOwnerBusinesses ? "/dashboard/owner" : "/")}><ArrowLeft size={15} /> {hasOwnerBusinesses ? "Back to dashboard" : "Back to login"}</button>
+      <div className="auth-brand"><div className="brand-mark">ST</div><div><strong>{hasOwnerBusinesses ? "Add a business" : "Register your first business"}</strong><span>{account?.profile.name || "Your StoreTally account"}</span></div></div>
+      <p className="auth-intro">Each business has its own inventory, team, sales, attendance, and reports.</p>
+      <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+        <label className="auth-label">Business name<input required value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. CJ Love Boutique" /></label>
+        <label className="auth-label">Business category<select required value={category} onChange={(event) => setCategory(event.target.value)}><option value="" disabled>Select a category</option>{businessCategories.map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="auth-label">Business phone number<input required type="tel" autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Business contact number" /></label>
+        <label className="auth-label">Business address<textarea required value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Street, market, city, and state" /></label>
+        <div className="business-logo-picker">
+          <input ref={logoRef} className="hidden-input" type="file" accept="image/*" onChange={(event) => { selectLogo(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+          {logo ? <img src={logo} alt="Business logo preview" /> : <span><ImagePlus size={20} /></span>}
+          <div><strong>Business logo</strong><small>Optional · PNG, JPG, or WebP (max 3 MB)</small></div>
+          <button type="button" className="outline-button" onClick={() => logoRef.current?.click()}>{logo ? "Change" : "Upload"}</button>
+        </div>
+        <button type="submit" className="primary-button full-button" disabled={busy || !account}><Plus size={16} /> {busy ? "Registering…" : hasOwnerBusinesses ? "Add business" : "Create business"}</button>
+      </form>
+    </section>
+  </main>;
 }

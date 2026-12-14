@@ -11,6 +11,7 @@ import JoinBusiness from "./pages/JoinBusiness";
 import StaffApprovals from "./pages/StaffApprovals";
 import StaffDashboard from "./pages/StaffDashboard";
 import OwnerDashboard from "./pages/OwnerDashboard";
+import ManagerDashboard from "./pages/ManagerDashboard";
 import RoleDashboardRedirect from "./pages/RoleDashboardRedirect";
 
 function Router() {
@@ -21,6 +22,7 @@ function Router() {
         <Route path={"/"} component={Home} />
         <Route path={"/dashboard"} component={RoleDashboardRedirect} />
         <Route path={"/dashboard/owner"} component={OwnerDashboard} />
+        <Route path={"/dashboard/manager"} component={ManagerDashboard} />
         <Route path={"/dashboard/staff"} component={StaffDashboard} />
         <Route path={"/auth/callback"} component={AuthCallback} />
         <Route path={"/create-store"} component={CreateStore} />

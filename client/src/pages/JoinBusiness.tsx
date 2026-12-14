@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { createStaffApplication, findStoreByJoinCode, supabase, supabaseConfigured } from "@/lib/supabase";
 import { useLocation } from "wouter";
 
-type PendingApplication = { code: string; name: string; email: string; phone: string; role: string };
+type PendingApplication = { code: string; name: string; email: string; phone: string };
 
 export default function JoinBusiness() {
   const [, navigate] = useLocation();
@@ -15,7 +15,6 @@ export default function JoinBusiness() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
-  const [role, setRole] = useState("staff");
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
@@ -45,7 +44,6 @@ export default function JoinBusiness() {
         name: name.trim(),
         email: email.trim(),
         phone: phone.trim(),
-        role,
       };
       const { data, error } = await supabase.auth.signUp({
         email: pending.email,
@@ -54,7 +52,6 @@ export default function JoinBusiness() {
           data: {
             name: pending.name,
             phone: pending.phone,
-            staffRole: role,
             staffInvitation: pending,
           },
           emailRedirectTo: `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/auth/callback`,
@@ -101,7 +98,6 @@ export default function JoinBusiness() {
     <label className="auth-label">Full name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Ada Okafor" autoComplete="name" /></label>
     <label className="auth-label">Email<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" /></label>
     <label className="auth-label">Phone<input value={phone} onChange={(event) => setPhone(event.target.value.replace(/\D/g, ""))} inputMode="tel" placeholder="0813..." autoComplete="tel" /></label>
-    <label className="auth-label">Role<select value={role} onChange={(event) => setRole(event.target.value)}><option value="staff">Staff</option><option value="manager">Manager</option></select></label>
     <label className="auth-label">Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="6+ characters" autoComplete="new-password" /></label>
     <button className="primary-button auth-submit" disabled={busy} onClick={() => void submit()}>{busy ? "Submitting…" : "Apply to join"}<ChevronRight size={16} /></button>
     <button className="text-action create-store-dashboard" onClick={() => navigate("/")}>Back to login</button>

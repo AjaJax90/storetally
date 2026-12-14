@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { Box, Camera, Check, Clock3, FileText, Image as ImageIcon, LogOut, Plus, Search, ShoppingBag } from "lucide-react";
-import { getStaffApplicationForUser, listStaff, loadAccount, loadCloudRows, loadStorePreferences, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StaffPermissions, type StoreStaff } from "@/lib/supabase";
+import { getStaffApplicationForUser, listStaff, loadAccount, loadCloudRows, loadMemberPermissions, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StaffPermissions, type StoreStaff } from "@/lib/supabase";
+import { dashboardPathForRole, type BusinessRole } from "@/lib/roleAccess";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
 import { compressInventoryPhoto } from "@/lib/inventoryPhoto";
 import { trpc } from "@/lib/trpc";
@@ -15,7 +16,8 @@ type StatusRow = { id: string; store_id: string; staff_id: string; status: "on_d
 
 const today = () => new Date().toISOString().slice(0, 10);
 const naira = (value: number, currencyCode = "NGN") => new Intl.NumberFormat("en-NG", { style: "currency", currency: currencyCode, maximumFractionDigits: 0 }).format(Number(value || 0));
-const defaultPermissions: StaffPermissions = { can_add_inventory: true, can_record_sales: true, can_view_reports: false };
+const defaultPermissions: StaffPermissions = { can_add_inventory: false, can_record_sales: false, can_view_reports: false };
+const demoDefaultPermissions: StaffPermissions = { can_add_inventory: true, can_record_sales: true, can_view_reports: false };
 
 export default function StaffDashboard() {
   const [, navigate] = useLocation();
@@ -34,10 +36,10 @@ export default function StaffDashboard() {
     void (async () => {
       if (!supabase) {
         const demo = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as {
-          user?: { id?: string; name?: string; email?: string; role?: "owner" | "staff" };
+          user?: { id?: string; name?: string; email?: string; role?: BusinessRole };
           store?: { id?: string; name?: string; location?: string; store_phone?: string; description?: string; currency_code?: string; owner_phone?: string };
         } | null;
-        if (demo?.user?.role !== "staff" || !demo.store?.id) return navigate("/");
+        if (demo?.user?.role !== "staff" || !demo.store?.id) return navigate(dashboardPathForRole(demo?.user?.role) || "/");
         const selected: CloudStore = {
           id: demo.store.id,
           name: demo.store.name || "Store",
@@ -63,15 +65,18 @@ export default function StaffDashboard() {
         setProducts(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inventory`) || "[]") as Product[]);
         setInquiries(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inquiries`) || "[]") as Inquiry[]);
         const demoSettings = JSON.parse(localStorage.getItem(`storetally-${selected.id}-settings`) || "null") as { staff_permissions?: StaffPermissions } | null;
-        setStaffPermissions({ ...defaultPermissions, ...demoSettings?.staff_permissions });
+        setStaffPermissions({ ...demoDefaultPermissions, ...demoSettings?.staff_permissions });
         return;
       }
       const auth = await supabase.auth.getUser();
       if (!auth.data.user) return navigate("/");
       const account = await loadAccount(auth.data.user);
-      const selected = account.stores.find((item) => item.role === "staff") || account.stores[0];
+      const preferredId = localStorage.getItem("current_store_id");
+      const selected = account.stores.find((item) => item.id === preferredId && item.role === "staff")
+        || account.stores.find((item) => item.role === "staff")
+        || account.stores[0];
       if (!selected) return navigate("/");
-      if (selected.role !== "staff") return navigate("/dashboard/owner");
+      if (selected.role !== "staff") return navigate(dashboardPathForRole(selected.role) || "/");
       const application = await getStaffApplicationForUser(auth.data.user.id);
       if (application?.store_id === selected.id && application.status !== "approved") return navigate("/");
       setStore(selected); setProfileName(account.profile.name);
@@ -79,8 +84,7 @@ export default function StaffDashboard() {
       const person = staffRows.find((row) => row.auth_user_id === auth.data.user!.id);
       if (!person?.active) return navigate("/");
       setStaff(person);
-      const preferences = await loadStorePreferences(selected.id);
-      setStaffPermissions(preferences.staff_permissions);
+      setStaffPermissions(await loadMemberPermissions(selected.id, auth.data.user.id));
       await refresh(selected.id);
     })();
   }, [navigate]);
@@ -194,7 +198,7 @@ function StaffInventory({ store, staff, products, setProducts, canAddInventory }
     setPhoto("");
     try {
       const prepared = await compressInventoryPhoto(file);
-      const url = supabase ? await uploadProof(store.id, prepared) : URL.createObjectURL(prepared);
+      const url = supabase ? await uploadProof(store.id, prepared, "inventory") : URL.createObjectURL(prepared);
       setPhoto(url);
       const imageDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -225,7 +229,7 @@ function StaffInquiries({ inquiries, onOpenAction }: { inquiries: Inquiry[]; onO
 
 function VisualCheck({ store, staff }: { store: CloudStore; staff: StoreStaff }) {
   const [location, setLocation] = useState("Front Display"); const [beforePhoto, setBeforePhoto] = useState(""); const [afterPhoto, setAfterPhoto] = useState("");
-  const photo = async (file: File | undefined, kind: "before" | "after") => { if (!file) return; const url = await uploadProof(store.id, file); kind === "before" ? setBeforePhoto(url) : setAfterPhoto(url); };
+  const photo = async (file: File | undefined, kind: "before" | "after") => { if (!file) return; const url = await uploadProof(store.id, file, "visual_checks"); kind === "before" ? setBeforePhoto(url) : setAfterPhoto(url); };
   const save = async () => { if (!supabase) return; const { error } = await supabase.from("visual_checks").insert({ store_id: store.id, staff_id: staff.id, location, before_photo: beforePhoto || null, after_photo: afterPhoto || null, before_at: beforePhoto ? new Date().toISOString() : null, after_at: afterPhoto ? new Date().toISOString() : null, status: beforePhoto && afterPhoto ? "done" : "missing" }); if (error) throw error; toast.success("Visual check saved"); };
   return <><div className="page-heading"><div><p className="eyebrow">ACCOUNTABILITY</p><h1>Visual Check</h1></div></div><section className="panel"><label><span>Location</span><select value={location} onChange={(e) => setLocation(e.target.value)}>{["Front Display","Main Rail","Counter","Window","Shelf 1"].map((item) => <option key={item}>{item}</option>)}</select></label><div className="button-row"><label className="outline-button"><input className="hidden-input" type="file" accept="image/*" capture="environment" onChange={(e) => void photo(e.target.files?.[0], "before")} /><Camera size={15} /> Before Photo</label><label className="outline-button"><input className="hidden-input" type="file" accept="image/*" capture="environment" onChange={(e) => void photo(e.target.files?.[0], "after")} /><ImageIcon size={15} /> After Photo</label></div>{beforePhoto && <img className="photo-preview" src={beforePhoto} alt="Before" />}{afterPhoto && <img className="photo-preview" src={afterPhoto} alt="After" />}<button className="primary-button full-button" onClick={() => void save().catch((error) => toast.error(error.message))}>Save Visual Check</button></section></>;
 }

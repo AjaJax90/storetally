@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { getStaffApplicationForUser, loadAccount, supabase } from "@/lib/supabase";
+import { dashboardPathForRole, type BusinessRole } from "@/lib/roleAccess";
 
 export default function RoleDashboardRedirect() {
   const [, navigate] = useLocation();
@@ -11,14 +12,17 @@ export default function RoleDashboardRedirect() {
     void (async () => {
       try {
         if (!supabase) {
-          const session = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as { user?: { role?: "owner" | "staff" } } | null;
-          navigate(session?.user?.role === "staff" ? "/dashboard/staff" : session ? "/dashboard/owner" : "/");
+          const session = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as { user?: { role?: BusinessRole } } | null;
+          navigate(dashboardPathForRole(session?.user?.role) || "/");
           return;
         }
         const { data } = await supabase.auth.getUser();
         if (!data.user) return navigate("/");
         const account = await loadAccount(data.user);
-        const store = account.stores.find((item) => item.role === "owner")
+        const preferredId = localStorage.getItem("current_store_id");
+        const store = account.stores.find((item) => item.id === preferredId)
+          || account.stores.find((item) => item.role === "owner")
+          || account.stores.find((item) => item.role === "manager")
           || account.stores.find((item) => item.role === "staff")
           || account.stores[0];
         if (!active) return;
@@ -26,7 +30,7 @@ export default function RoleDashboardRedirect() {
           const application = await getStaffApplicationForUser(data.user.id);
           if (application?.store_id === store.id && application.status !== "approved") return navigate("/");
         }
-        navigate(store ? (store.role === "staff" ? "/dashboard/staff" : "/dashboard/owner") : "/");
+        navigate(dashboardPathForRole(store?.role) || "/");
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : "Could not determine dashboard access.");
       }

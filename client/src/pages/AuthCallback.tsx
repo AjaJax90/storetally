@@ -67,7 +67,7 @@ export default function AuthCallback() {
           return;
         }
         const application = await getStaffApplicationForUser(data.session.user.id);
-        navigate(application || data.session.user.user_metadata?.staffRole ? "/?staff_pending=1" : "/create-store");
+        navigate(application ? "/?staff_pending=1" : "/create-store");
       } catch (error) {
         console.error("StoreTally auth callback completion failed", error);
         if (active) { setMessage(error instanceof Error ? error.message : "We could not finish confirming your email."); window.setTimeout(() => navigate(`/?auth_error=${encodeURIComponent(error instanceof Error ? error.message : "callback failed")}`), 1500); }

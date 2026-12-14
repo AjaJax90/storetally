@@ -96,7 +96,7 @@ export default function CustomerActionSheet({ onClose, store, staffName, staffId
     setPhotoBusy(true);
     try {
       if (supabase) {
-        setPhoto(await uploadProof(store.id, file));
+        setPhoto(await uploadProof(store.id, file, "inquiries"));
         setPhotoUploaded(true);
       }
     } catch (error) {

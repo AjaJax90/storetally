@@ -14,7 +14,9 @@ alter table public.profiles add column if not exists email text;
 create table if not exists public.stores (
   id text primary key,
   name text not null,
+  business_category text,
   location text not null default '',
+  store_phone text,
   logo_base64 text,
   owner_phone text,
   owner_user_id uuid not null references auth.users(id) on delete cascade,
@@ -25,7 +27,7 @@ create table if not exists public.stores (
 create table if not exists public.store_members (
   store_id text not null references public.stores(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,
-  role text not null check (role in ('owner','staff')),
+  role text not null check (role in ('owner','manager','staff')),
   created_at timestamptz not null default now(),
   primary key (store_id, user_id)
 );
@@ -88,11 +90,13 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
   select exists (
-    select 1 from public.stores
-    where id = target_store_id and owner_user_id = auth.uid()
+    select 1 from public.store_members
+    where store_id = target_store_id
+      and user_id = auth.uid()
+      and role = 'owner'
   );
 $$;
 
@@ -121,11 +125,13 @@ drop policy if exists profiles_update_self on public.profiles;
 create policy profiles_update_self on public.profiles for update using (id = auth.uid()) with check (id = auth.uid());
 
 drop policy if exists stores_member_select on public.stores;
-create policy stores_member_select on public.stores for select using (public.is_store_member(id) or owner_user_id = auth.uid());
+create policy stores_member_select on public.stores for select using (public.is_store_member(id));
 drop policy if exists stores_owner_insert on public.stores;
 create policy stores_owner_insert on public.stores for insert with check (owner_user_id = auth.uid());
 drop policy if exists stores_owner_update on public.stores;
-create policy stores_owner_update on public.stores for update using (owner_user_id = auth.uid()) with check (owner_user_id = auth.uid());
+create policy stores_owner_update on public.stores for update
+  using (public.is_store_owner(id))
+  with check (public.is_store_owner(id) and owner_user_id = auth.uid());
 
 drop policy if exists members_self_or_owner_select on public.store_members;
 create policy members_self_or_owner_select on public.store_members for select using (user_id = auth.uid() or public.is_store_owner(store_id));
@@ -169,12 +175,17 @@ create index if not exists customers_store_idx on public.customers(store_id);
 create index if not exists inquiries_store_idx on public.inquiries(store_id);
 
 insert into storage.buckets (id, name, public)
-values ('storetally-proofs', 'storetally-proofs', true)
-on conflict (id) do update set public = true;
+values ('storetally-proofs', 'storetally-proofs', false)
+on conflict (id) do update set public = false;
 
 drop policy if exists storetally_proofs_public_read on storage.objects;
-create policy storetally_proofs_public_read on storage.objects
-for select using (bucket_id = 'storetally-proofs');
+drop policy if exists storetally_proofs_member_read on storage.objects;
+create policy storetally_proofs_member_read on storage.objects
+for select to authenticated
+using (
+  bucket_id = 'storetally-proofs'
+  and public.is_store_member((storage.foldername(name))[1])
+);
 
 drop policy if exists storetally_proofs_member_upload on storage.objects;
 create policy storetally_proofs_member_upload on storage.objects
@@ -182,6 +193,10 @@ for insert to authenticated
 with check (
   bucket_id = 'storetally-proofs'
   and public.is_store_member((storage.foldername(name))[1])
+  and (
+    public.is_store_owner((storage.foldername(name))[1])
+    or (storage.foldername(name))[2] = auth.uid()::text
+  )
 );
 
 drop policy if exists storetally_proofs_member_update on storage.objects;
@@ -190,10 +205,18 @@ for update to authenticated
 using (
   bucket_id = 'storetally-proofs'
   and public.is_store_member((storage.foldername(name))[1])
+  and (
+    public.is_store_owner((storage.foldername(name))[1])
+    or (storage.foldername(name))[2] = auth.uid()::text
+  )
 )
 with check (
   bucket_id = 'storetally-proofs'
   and public.is_store_member((storage.foldername(name))[1])
+  and (
+    public.is_store_owner((storage.foldername(name))[1])
+    or (storage.foldername(name))[2] = auth.uid()::text
+  )
 );
 
 -- Additive staff, attendance and daily-report model. Legacy attendance JSON rows remain intact.

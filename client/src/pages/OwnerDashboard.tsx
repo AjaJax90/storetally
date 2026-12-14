@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
-import { BarChart3, Box, Camera, Check, Clock3, FileText, LogOut, Megaphone, Plus, Search, Settings, ShoppingBag, Trash2, UserRound, UsersRound } from "lucide-react";
-import { getLatestStaffInvitation, generateStaffInvitation, listStaff, listStaffApplications, loadAccount, loadCloudRows, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StaffApplication, type StaffInvitation, type StoreStaff } from "@/lib/supabase";
+import { BarChart3, Box, Building2, CalendarCheck, Camera, Check, Clock3, DollarSign, LayoutDashboard, LogOut, Plus, Search, Settings, ShoppingBag, Store as StoreIcon, Trash2, UserRound, UsersRound } from "lucide-react";
+import { getLatestStaffInvitation, generateStaffInvitation, listStaff, listStaffApplications, loadAccount, loadCloudRows, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
+import type { BusinessRole } from "@/lib/roleAccess";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
 import OwnerSettingsPanel from "@/components/OwnerSettingsPanel";
 import { compressInventoryPhoto } from "@/lib/inventoryPhoto";
 import { trpc } from "@/lib/trpc";
 
-type Tab = "today" | "inventory" | "staff" | "grow" | "report";
+type Tab = "dashboard" | "inventory" | "sales" | "attendance" | "team" | "reports" | "settings";
 type Sale = { id: string; date: string; item: string; quantity: number; amount: number; payment: "Cash" | "Transfer" | "POS" | "Debt"; staff?: string; staff_id?: string; customer?: string; phone?: string; inventory_id?: string };
 type Product = { id: string; name: string; size?: string; category?: string; colour?: string; price: number; costPrice?: number; quantity: number; image?: string; sku?: string; location?: string; notes?: string; added_by?: string };
 type Inquiry = CustomerInquiry & { sale_id?: string };
@@ -31,15 +32,16 @@ const ownerFirstName = (profileName?: string, metadataName?: string, email?: str
 
 export default function OwnerDashboard() {
   const [, navigate] = useLocation();
-  const [tab, setTab] = useState<Tab>("today");
+  const [tab, setTab] = useState<Tab>("dashboard");
   const [store, setStore] = useState<CloudStore>();
+  const [businesses, setBusinesses] = useState<CloudStore[]>([]);
   const [userName, setUserName] = useState("");
   const [ownerProfileName, setOwnerProfileName] = useState("");
   const [ownerPhone, setOwnerPhone] = useState("");
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
-  const [staff, setStaff] = useState<StoreStaff[]>([]);
+  const [staff, setStaff] = useState<StoreRosterMember[]>([]);
   const [applications, setApplications] = useState<StaffApplication[]>([]);
   const [statuses, setStatuses] = useState<StatusRow[]>([]);
   const [eod, setEod] = useState<Record<string, unknown>[]>([]);
@@ -48,12 +50,11 @@ export default function OwnerDashboard() {
 
   useEffect(() => {
     let active = true;
-    let channel: ReturnType<NonNullable<typeof supabase>["channel"]> | undefined;
-    let syncInterval: number | undefined;
     void (async () => {
       try {
         if (!supabase) {
-          const session = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as { user?: { name?: string; email?: string; phone?: string; role?: "owner" | "staff" }; store?: any } | null;
+          const session = JSON.parse(localStorage.getItem("storetally_current_session") || "null") as { user?: { name?: string; email?: string; phone?: string; role?: BusinessRole }; store?: any } | null;
+          if (session?.user?.role !== "owner") return navigate("/");
           if (!session?.store) return navigate("/");
           const selected: CloudStore = {
             id: session.store.id,
@@ -68,6 +69,7 @@ export default function OwnerDashboard() {
             role: "owner",
           };
           if (!active) return;
+          setBusinesses([selected]);
           setStore(selected);
           setOwnerProfileName(session.user?.name || "");
           setOwnerPhone(session.user?.phone || selected.owner_phone || "");
@@ -80,29 +82,22 @@ export default function OwnerDashboard() {
         const auth = await supabase.auth.getUser();
         if (!auth.data.user) return navigate("/");
         const account = await loadAccount(auth.data.user);
-        const selected = account.stores.find((item) => item.role === "owner") || account.stores[0];
-        if (!selected || selected.role !== "owner") return navigate("/dashboard/staff");
+        const ownerBusinesses = account.stores.filter((item) => item.role === "owner");
+        const preferredId = localStorage.getItem("current_store_id");
+        const selected = ownerBusinesses.find((item) => item.id === preferredId) || ownerBusinesses[0];
+        if (!selected || selected.role !== "owner") return navigate("/dashboard");
         if (!active) return;
+        setBusinesses(ownerBusinesses);
         setStore(selected);
+        localStorage.setItem("current_store_id", selected.id);
         setOwnerProfileName(account.profile.name || "");
         setOwnerPhone(account.profile.phone || selected.owner_phone || "");
         setUserName(ownerFirstName(account.profile.name, auth.data.user.user_metadata?.name, auth.data.user.email));
-        await refresh(selected.id);
-        if (!active) return;
-        channel = supabase.channel(`owner-${selected.id}`)
-          .on("postgres_changes", { event: "*", schema: "public", table: "sales", filter: `store_id=eq.${selected.id}` }, () => void refresh(selected.id).catch((error) => toast.error("Could not refresh dashboard", { description: error instanceof Error ? error.message : "Try again." })))
-          .on("postgres_changes", { event: "*", schema: "public", table: "staff_applications", filter: `store_id=eq.${selected.id}` }, () => void refresh(selected.id).catch((error) => toast.error("Could not refresh staff approvals", { description: error instanceof Error ? error.message : "Try again." })))
-          .subscribe();
-        syncInterval = window.setInterval(() => { void refresh(selected.id).catch((error) => toast.error("Could not refresh dashboard", { description: error instanceof Error ? error.message : "Try again." })); }, 15000);
       } catch (error) {
         if (active) toast.error("Could not load owner dashboard", { description: error instanceof Error ? error.message : "Try refreshing." });
       }
     })();
-    return () => {
-      active = false;
-      if (syncInterval) window.clearInterval(syncInterval);
-      if (channel && supabase) void supabase.removeChannel(channel);
-    };
+    return () => { active = false; };
   }, [navigate]);
 
   const refresh = async (storeId: string) => {
@@ -116,6 +111,59 @@ export default function OwnerDashboard() {
       supabase ? supabase.from("eod_reconciliations").select("*").eq("store_id", storeId).order("date", { ascending: false }).then(({ data }) => data || []) : Promise.resolve([]),
     ]);
     setSales(salesRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStaff(staffRows); setApplications(apps); setStatuses(statusRows as StatusRow[]); setEod(eodRows);
+  };
+
+  useEffect(() => {
+    if (!store) return;
+    let active = true;
+    let channel: ReturnType<NonNullable<typeof supabase>["channel"]> | undefined;
+    const load = async () => {
+      try {
+        const storeId = store.id;
+        if (!supabase) {
+          setSales(JSON.parse(localStorage.getItem(`storetally-${storeId}-sales`) || "[]"));
+          setProducts(JSON.parse(localStorage.getItem(`storetally-${storeId}-inventory`) || "[]"));
+          setInquiries(JSON.parse(localStorage.getItem(`storetally-${storeId}-inquiries`) || "[]"));
+          return;
+        }
+        const [salesRows, inventoryRows, inquiryRows, staffRows, apps, statusRows, eodRows] = await Promise.all([
+          loadCloudRows<Sale>("sales", storeId),
+          loadCloudRows<Product>("inventory", storeId),
+          loadCloudRows<Inquiry>("inquiries", storeId),
+          listStaff(storeId),
+          listStaffApplications(storeId),
+          supabase.from("staff_status_logs").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).then(({ data, error }) => { if (error) throw error; return data || []; }),
+          supabase.from("eod_reconciliations").select("*").eq("store_id", storeId).order("date", { ascending: false }).then(({ data, error }) => { if (error) throw error; return data || []; }),
+        ]);
+        if (!active) return;
+        setSales(salesRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStaff(staffRows); setApplications(apps); setStatuses(statusRows as StatusRow[]); setEod(eodRows);
+      } catch (error) {
+        if (active) toast.error("Could not load business data", { description: error instanceof Error ? error.message : "Try refreshing." });
+      }
+    };
+    void load();
+    if (supabase) {
+      channel = supabase.channel(`owner-${store.id}`)
+        .on("postgres_changes", { event: "*", schema: "public", table: "sales", filter: `store_id=eq.${store.id}` }, () => void load())
+        .on("postgres_changes", { event: "*", schema: "public", table: "staff_applications", filter: `store_id=eq.${store.id}` }, () => void load())
+        .subscribe();
+    }
+    const interval = window.setInterval(() => { void load(); }, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      if (channel && supabase) void supabase.removeChannel(channel);
+    };
+  }, [store?.id]);
+
+  const switchBusiness = (businessId: string) => {
+    const next = businesses.find((business) => business.id === businessId && business.role === "owner");
+    if (!next || next.id === store?.id) return;
+    localStorage.setItem("current_store_id", next.id);
+    setSales([]); setProducts([]); setInquiries([]); setStaff([]); setApplications([]); setStatuses([]); setEod([]);
+    setTab("dashboard");
+    setActionOpen(false);
+    setStore(next);
   };
 
   const todaySales = useMemo(() => sales.filter((sale) => sale.date === today()), [sales]);
@@ -160,14 +208,34 @@ export default function OwnerDashboard() {
 
   if (!store) return <main className="auth-page"><section className="auth-card"><p className="muted">Loading owner dashboard…</p></section></main>;
   return <main className="dashboard-shell">
-    <header className="dashboard-header"><div><p className="eyebrow">OWNER DASHBOARD</p><h1>{store.name}</h1></div><div className="header-actions"><button type="button" className="icon-button dashboard-settings-button" title="Owner settings" aria-label="Open settings" aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={openSettings}><Settings size={18} /></button><button type="button" className="icon-button" title="Sign out" aria-label="Sign out" onClick={async () => { await signOut(); localStorage.removeItem("storetally_current_session"); localStorage.removeItem("current_store_id"); navigate("/"); }}><LogOut size={18} /></button></div></header>
-    <nav className="dashboard-tabs">{([
-      ["today", Clock3, "Today"], ["inventory", Box, "Inventory"], ["staff", UsersRound, "Staff"], ["grow", Megaphone, "Grow"], ["report", FileText, "Report"],
-    ] as const).map(([id, Icon, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={16} /><span>{label}{id === "staff" && pendingCount > 0 ? ` ${pendingCount}` : ""}</span></button>)}</nav>
-    <div className="dashboard-content">
-      {tab === "today" && renderToday()}
+    <header className="dashboard-header">
+      <div><p className="eyebrow">OWNER DASHBOARD</p><h1>{store.name}</h1>
+        {businesses.length > 1 && <label className="business-switcher"><StoreIcon size={15} /><span className="sr-only">Switch business</span><select aria-label="Switch business" value={store.id} onChange={(event) => switchBusiness(event.target.value)}>{businesses.map((business) => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label>}
+      </div>
+      <div className="header-actions">
+        <button type="button" className="outline-button add-business-button" onClick={() => navigate("/create-store")}><Plus size={15} /> Add New Business</button>
+        <button type="button" className="icon-button dashboard-settings-button" title="Owner settings" aria-label="Open settings" aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={openSettings}><Settings size={18} /></button>
+        <button type="button" className="icon-button" title="Sign out" aria-label="Sign out" onClick={async () => { await signOut(); localStorage.removeItem("storetally_current_session"); localStorage.removeItem("current_store_id"); navigate("/"); }}><LogOut size={18} /></button>
+      </div>
+    </header>
+    <aside className="owner-sidebar" aria-label="Owner navigation">
+      <div className="owner-sidebar-business"><Building2 size={18} /><div><strong>{store.name}</strong><small>{store.business_category || "Business"}</small></div></div>
+      {([
+        ["dashboard", LayoutDashboard, "Dashboard"],
+        ["inventory", Box, "Inventory"],
+        ["sales", DollarSign, "Sales"],
+        ["attendance", CalendarCheck, "Attendance"],
+        ["team", UsersRound, "Team Management"],
+        ["reports", BarChart3, "Reports"],
+        ["settings", Settings, "Business Settings"],
+      ] as const).map(([id, Icon, label]) => <button key={id} type="button" className={tab === id ? "active" : ""} onClick={() => id === "settings" ? setSettingsOpen(true) : setTab(id)}><Icon size={17} /><span>{label}</span>{id === "team" && pendingCount > 0 ? <b className="sidebar-count">{pendingCount}</b> : null}</button>)}
+    </aside>
+    <div className="dashboard-content owner-dashboard-content">
+      {tab === "dashboard" && <OwnerOverview ownerName={userName} store={store} sales={sales} products={products} staffCount={staff.length} pendingCount={pendingCount} onNavigate={setTab} />}
       {tab === "inventory" && <Inventory owner store={store} products={products} setProducts={setProducts} staffName={userName} />}
-      {tab === "staff" && <OwnerStaff store={store} staff={staff} applications={applications} statuses={statuses} onReview={async (app, status) => {
+      {tab === "sales" && <SalesSection store={store} sales={sales} products={products} onSaveSale={saveSale} />}
+      {tab === "attendance" && <AttendanceSection staff={staff} statuses={statuses} />}
+      {tab === "team" && <OwnerStaff store={store} staff={staff} applications={applications} statuses={statuses} onReview={async (app, status) => {
         try {
           await reviewStaffApplication(app, status);
           await refresh(store.id);
@@ -175,8 +243,7 @@ export default function OwnerDashboard() {
           toast.error("Could not update staff application", { description: error instanceof Error ? error.message : "Try again." });
         }
       }} />}
-      {tab === "grow" && <Grow sales={sales} inquiries={inquiries} products={products} />}
-      {tab === "report" && <Report sales={sales} staff={staff} statuses={statuses} inquiries={inquiries} products={products} eod={eod} currencyCode={store.currency_code || "NGN"} />}
+      {tab === "reports" && <Report sales={sales} staff={staff} statuses={statuses} inquiries={inquiries} products={products} eod={eod} currencyCode={store.currency_code || "NGN"} />}
     </div>
     {actionOpen && <CustomerActionSheet onClose={() => setActionOpen(false)} store={store} staffName={userName} products={products} onSaveInquiry={saveCustomerInquiry} onSaveSale={saveCustomerSale} />}
     {settingsOpen && <OwnerSettingsPanel store={store} ownerName={ownerProfileName} ownerPhone={ownerPhone} onClose={() => setSettingsOpen(false)} onSaved={(updatedStore, updatedOwnerName, updatedOwnerPhone) => {
@@ -188,8 +255,74 @@ export default function OwnerDashboard() {
   </main>;
 }
 
+function OwnerOverview({ ownerName, store, sales, products, staffCount, pendingCount, onNavigate }: {
+  ownerName: string;
+  store: CloudStore;
+  sales: Sale[];
+  products: Product[];
+  staffCount: number;
+  pendingCount: number;
+  onNavigate: (tab: Tab) => void;
+}) {
+  const todaySales = sales.filter((sale) => sale.date === today());
+  const total = todaySales.reduce((sum, sale) => sum + Number(sale.amount || 0), 0);
+  const lowStock = products.filter((product) => product.quantity <= 3).length;
+  return <>
+    <div className="page-heading"><div><p className="eyebrow">{store.business_category || "BUSINESS"} · {new Date().toLocaleDateString()}</p><h1>{ownerName ? `Good day ${ownerName}` : "Good day"}</h1></div></div>
+    <section className="overview-grid" aria-label="Business overview">
+      <article><span>Sales today</span><strong>{naira(total, store.currency_code || "NGN")}</strong></article>
+      <article><span>Inventory items</span><strong>{products.length}</strong></article>
+      <article><span>Team members</span><strong>{staffCount}</strong></article>
+      <article><span>Pending team</span><strong>{pendingCount}</strong></article>
+    </section>
+    <section className="overview-actions">
+      <button type="button" onClick={() => onNavigate("inventory")}><Box size={18} /><span><strong>Manage inventory</strong><small>{lowStock ? `${lowStock} low-stock items` : "Stock is up to date"}</small></span></button>
+      <button type="button" onClick={() => onNavigate("sales")}><DollarSign size={18} /><span><strong>View sales</strong><small>{todaySales.length} sales recorded today</small></span></button>
+      <button type="button" onClick={() => onNavigate("team")}><UsersRound size={18} /><span><strong>Manage team</strong><small>{pendingCount ? `${pendingCount} pending applications` : "View employees"}</small></span></button>
+    </section>
+  </>;
+}
+
+function SalesSection({ store, sales, products, onSaveSale }: {
+  store: CloudStore;
+  sales: Sale[];
+  products: Product[];
+  onSaveSale: (item: Product, qty: number, price: number, payment: Sale["payment"]) => Promise<void>;
+}) {
+  const [itemId, setItemId] = useState("");
+  const [qty, setQty] = useState(1);
+  const [price, setPrice] = useState("");
+  const [payment, setPayment] = useState<Sale["payment"]>("Cash");
+  const chosen = products.find((item) => item.id === itemId);
+  const submit = async () => {
+    if (!chosen) return toast.error("Select an item");
+    await onSaveSale(chosen, qty, Number(price || chosen.price), payment);
+  };
+  return <>
+    <div className="page-heading"><div><p className="eyebrow">SALES</p><h1>Sales</h1></div></div>
+    <section className="panel"><div className="panel-head"><h2>Record a sale</h2></div><div className="form-grid">
+      <select value={itemId} onChange={(event) => { const item = products.find((row) => row.id === event.target.value); setItemId(event.target.value); setPrice(String(item?.price || 0)); }}><option value="">Select item</option>{products.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+      <input type="number" min="1" value={qty} onChange={(event) => setQty(Number(event.target.value))} placeholder="Quantity" />
+      <input type="number" min="0" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Price" />
+      <select value={payment} onChange={(event) => setPayment(event.target.value as Sale["payment"])}><option>Cash</option><option>Transfer</option><option>POS</option><option>Debt</option></select>
+    </div><button type="button" className="primary-button full-button" disabled={!chosen} onClick={() => void submit()}>Record sale</button></section>
+    <section className="panel"><div className="panel-head"><h2>Recent sales</h2><span>{sales.length}</span></div>{sales.length ? sales.slice(0, 20).map((sale) => <div className="grow-row" key={sale.id}><div><strong>{sale.item}</strong><small>{sale.date} · {sale.quantity} item{sale.quantity === 1 ? "" : "s"} · {sale.payment}</small></div><b>{naira(sale.amount, store.currency_code || "NGN")}</b></div>) : <Empty action="No sales recorded" />}</section>
+  </>;
+}
+
+function AttendanceSection({ staff, statuses }: { staff: StoreRosterMember[]; statuses: StatusRow[] }) {
+  return <>
+    <div className="page-heading"><div><p className="eyebrow">ATTENDANCE</p><h1>Team attendance</h1></div></div>
+    <section className="panel"><div className="panel-head"><h2>Today’s status</h2><span>{staff.length} team members</span></div>{staff.length ? staff.map((person) => {
+      const latest = statuses.find((row) => row.staff_id === person.id);
+      const status = latest?.status || "off_duty";
+      return <div className="person-row" key={person.id}><div className="avatar">{person.name.slice(0, 2).toUpperCase()}</div><div><strong>{person.name}</strong><small>{person.role === "owner" ? "Owner" : person.role === "manager" ? "Manager" : "Staff"}</small></div><span className={`status ${status}`}>{status.replace("_", " ")}</span></div>;
+    }) : <Empty action="No team members added" />}</section>
+  </>;
+}
+
 function Today({ ownerName, salesTotal, itemsSold, inquiriesToday, staff, latestStatus, products, onSaveSale, onOpenCustomerAction, onRefresh, store, staffCount }: {
-  ownerName: string; salesTotal: number; itemsSold: number; inquiriesToday: number; staff: StoreStaff[];
+  ownerName: string; salesTotal: number; itemsSold: number; inquiriesToday: number; staff: StoreRosterMember[];
   latestStatus: (id: string) => StatusRow | undefined; products: Product[]; onSaveSale: (item: Product, qty: number, price: number, payment: Sale["payment"]) => Promise<void>;
   onOpenCustomerAction: () => void; onRefresh: () => void; store: CloudStore; staffCount: number;
 }) {
@@ -200,7 +333,21 @@ function Today({ ownerName, salesTotal, itemsSold, inquiriesToday, staff, latest
   const [payment, setPayment] = useState<Sale["payment"]>("Cash");
   const chosen = products.find((item) => item.id === itemId);
   const [visual, setVisual] = useState<any[]>([]);
-  useEffect(() => { if (!supabase) return; void supabase.from("visual_checks").select("*").eq("store_id", store.id).order("created_at", { ascending: false }).then(({ data }) => setVisual(data || [])); }, [store.id]);
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from("visual_checks").select("*").eq("store_id", store.id).order("created_at", { ascending: false });
+        if (error) throw error;
+        const rows = await resolveProofUrls(data || [], store.id);
+        if (active) setVisual(rows);
+      } catch (error) {
+        toast.error("Could not load visual checks", { description: error instanceof Error ? error.message : "Try refreshing." });
+      }
+    })();
+    return () => { active = false; };
+  }, [store.id]);
   const submitSale = async () => { if (!chosen) return toast.error("Select an item"); const salePrice = Number(price || chosen.price); await onSaveSale(chosen, qty, salePrice, payment); setSaleOpen(false); };
   return <>
     <div className="page-heading"><div><p className="eyebrow">{new Date().toLocaleDateString()}</p><h1>{ownerName ? `Good day ${ownerName}` : "Good day"}</h1></div><button className="outline-button" onClick={onRefresh}>Sync</button></div>
@@ -233,7 +380,7 @@ function Inventory({ owner, store, products, setProducts, staffName }: { owner: 
     setPhoto("");
     try {
       const prepared = await compressInventoryPhoto(file);
-      const url = supabase ? await uploadProof(store.id, prepared) : URL.createObjectURL(prepared);
+      const url = supabase ? await uploadProof(store.id, prepared, "visual_checks") : URL.createObjectURL(prepared);
       setPhoto(url);
       const imageDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -267,7 +414,7 @@ function Inventory({ owner, store, products, setProducts, staffName }: { owner: 
   </>;
 }
 
-function OwnerStaff({ store, staff, applications, statuses, onReview }: { store: CloudStore; staff: StoreStaff[]; applications: StaffApplication[]; statuses: StatusRow[]; onReview: (app: StaffApplication, status: "approved" | "rejected") => Promise<void> }) {
+function LegacyOwnerStaff({ store, staff, applications, statuses, onReview }: { store: CloudStore; staff: StoreRosterMember[]; applications: StaffApplication[]; statuses: StatusRow[]; onReview: (app: StaffApplication, status: "approved" | "rejected") => Promise<void> }) {
   const join = `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/join`;
   const [invitation, setInvitation] = useState<StaffInvitation | null>(null);
   const [invitationBusy, setInvitationBusy] = useState(false);
@@ -334,15 +481,49 @@ function OwnerStaff({ store, staff, applications, statuses, onReview }: { store:
   </>;
 }
 
+function OwnerStaff({ store, staff, applications, statuses, onReview }: { store: CloudStore; staff: StoreRosterMember[]; applications: StaffApplication[]; statuses: StatusRow[]; onReview: (app: StaffApplication, status: "approved" | "rejected") => Promise<void> }) {
+  const employees = staff.filter((person) => person.role !== "owner");
+  const managers = employees.filter((person) => person.role === "manager");
+  const regularStaff = employees.filter((person) => person.role === "staff");
+  const pending = applications.filter((application) => application.status === "pending");
+  return <>
+    <div className="page-heading team-page-heading"><div><p className="eyebrow">TEAM MANAGEMENT</p><h1>Team</h1></div><button type="button" className="primary-button" onClick={() => toast.info("Employee invitations will be added in the next stage.")}><Plus size={16} /> Add Employee</button></div>
+    <section className="team-summary" aria-label="Team totals">
+      <article><span>Total employees</span><strong>{employees.length}</strong></article>
+      <article><span>Managers</span><strong>{managers.length}</strong></article>
+      <article><span>Regular staff</span><strong>{regularStaff.length}</strong></article>
+      <article><span>Pending invitations</span><strong>{pending.length}</strong></article>
+    </section>
+    <section className="panel team-table-panel"><div className="panel-head"><h2>Employees</h2><span>{employees.length} people</span></div>
+      {employees.length ? <div className="team-table" role="table" aria-label="Business employees">
+        <div className="team-table-row team-table-head" role="row"><strong>Employee Name</strong><strong>Role</strong><strong>Status</strong><strong>Actions</strong></div>
+        {employees.map((person) => {
+          const latest = statuses.find((row) => row.staff_id === person.id);
+          const status = person.active ? (latest?.status?.replace("_", " ") || "Active") : "Inactive";
+          return <div className="team-table-row" role="row" key={person.id}>
+            <div className="team-person"><div className="avatar">{person.name.slice(0, 2).toUpperCase()}</div><div><strong>{person.name}</strong><small>{person.email || person.phone || "No contact"}</small></div></div>
+            <span className={`team-role ${person.role === "manager" ? "manager" : "staff"}`}>{person.role === "manager" ? "Manager" : "Staff"}</span>
+            <span className="team-status">{status}</span>
+            <button type="button" className="icon-button team-action" aria-label={`Manage ${person.name}`} title="Team actions coming next" onClick={() => toast.info("Employee management actions will be added in the next stage.")}><MoreIcon /></button>
+          </div>;
+        })}
+      </div> : <Empty action="No employees in this business yet" />}
+    </section>
+    {pending.length > 0 && <section className="panel"><div className="panel-head"><h2>Pending approvals</h2><span>{pending.length}</span></div>{pending.map((application) => <div className="person-row" key={application.id}><div className="avatar">{application.name.slice(0, 2).toUpperCase()}</div><div><strong>{application.name}</strong><small>{application.email} · {store.name}</small></div><div className="button-row"><button type="button" className="primary-button" onClick={() => void onReview(application, "approved")}>Approve</button><button type="button" className="outline-button" onClick={() => void onReview(application, "rejected")}>Reject</button></div></div>)}</section>}
+  </>;
+}
+
+function MoreIcon() { return <span aria-hidden="true">•••</span>; }
+
 function Grow({ sales, inquiries, products }: { sales: Sale[]; inquiries: Inquiry[]; products: Product[] }) {
   const totals = new Map<string, number>();
   sales.forEach((sale) => totals.set(sale.item, (totals.get(sale.item) || 0) + sale.quantity));
   const top = [...totals].sort((a, b) => b[1] - a[1]).slice(0, 5);
   return <><div className="page-heading"><div><p className="eyebrow">GROW</p><h1>Sales intelligence</h1></div></div><section className="panel"><h2>Top selling items this week</h2>{top.length ? top.map(([name, qty]) => <div className="grow-row" key={name}><strong>{name}</strong><b>{qty} sold</b></div>) : <Empty action="Record a sale to see trends" />}</section><section className="panel"><h2>Sales this week vs last week</h2><BarChart3 size={36} /><p className="muted">Calculated from recorded sales dates.</p></section><section className="panel"><h2>Inquiries converted to sales</h2><strong>{inquiries.filter((item) => item.status === "Sold").length}</strong></section><section className="panel tip"><SparkIcon /><div><strong>Restock tip</strong><p>{top[0] ? `Your ${top[0][0]} sell fastest - restock them.` : "Record sales to generate a restock tip."}</p></div></section></>;
 }
-function SparkIcon() { return <Megaphone size={20} />; }
+function SparkIcon() { return <BarChart3 size={20} />; }
 
-function Report({ sales, staff, statuses, inquiries, products, eod, currencyCode }: { sales: Sale[]; staff: StoreStaff[]; statuses: StatusRow[]; inquiries: Inquiry[]; products: Product[]; eod: Record<string, unknown>[]; currencyCode: string }) {
+function Report({ sales, staff, statuses, inquiries, products, eod, currencyCode }: { sales: Sale[]; staff: StoreRosterMember[]; statuses: StatusRow[]; inquiries: Inquiry[]; products: Product[]; eod: Record<string, unknown>[]; currencyCode: string }) {
   const dates = [...new Set(sales.map((sale) => sale.date))].sort().reverse();
   return <><div className="page-heading"><div><p className="eyebrow">REPORT</p><h1>Business report</h1></div></div><section className="panel"><h2>Overall daily sales</h2>{dates.length ? dates.map((date) => { const rows = sales.filter((sale) => sale.date === date); const total = rows.reduce((sum, row) => sum + row.amount, 0); const items = rows.reduce((sum, row) => sum + row.quantity, 0); return <div className="grow-row" key={date}><div><strong>{date}</strong><small>{rows.length} orders · {items} items · {naira(total, currencyCode)}</small></div><b>{naira(Number((eod.find((row) => row.date === date) as any)?.variance || 0), currencyCode)}</b></div>; }) : <Empty action="Record a sale to build report history" />}</section><section className="panel"><h2>Sale attendant time and hours</h2>{staff.length ? staff.map((person) => <div className="grow-row" key={person.id}><strong>{person.name}</strong><small>{statuses.filter((row) => row.staff_id === person.id).length} status events</small></div>) : <Empty action="No staff hours logged" />}</section><section className="panel"><h2>Upcoming notifications</h2>{products.filter((item) => item.quantity <= 3).map((item) => <p key={item.id}>Inventory due: {item.name} - qty {item.quantity}</p>)}{inquiries.filter((item) => item.status === "Open").map((item) => <p key={item.id}>Enquiry: {item.what_asked} - open</p>)}{!eod.length && <p>EOD not done: reconciliation history is empty</p>}</section></>;
 }
