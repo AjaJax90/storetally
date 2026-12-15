@@ -150,6 +150,7 @@ export default function ManagerDashboard() {
         sales: JSON.parse(localStorage.getItem(`storetally-${storeId}-sales`) || "[]") as Sale[],
         products: JSON.parse(localStorage.getItem(`storetally-${storeId}-inventory`) || "[]") as Product[],
         inquiries: JSON.parse(localStorage.getItem(`storetally-${storeId}-inquiries`) || "[]") as Inquiry[],
+        attendance: JSON.parse(localStorage.getItem(`storetally-${storeId}-attendance`) || "[]") as AttendanceRecord[],
         staff: JSON.parse(localStorage.getItem(`storetally-${storeId}-staff`) || "[]") as StoreRosterMember[],
         activities: JSON.parse(localStorage.getItem(`storetally-${storeId}-statuses`) || "[]") as StaffActivity[],
       };
@@ -460,7 +461,7 @@ export default function ManagerDashboard() {
           {!data.permissions.has("attendance.read") ? <PermissionNotice permission="attendance.read" /> : data.attendance.slice(0, 20).map((record) => {
             const person = data.staff.find((member) => member.id === record.staff_id);
             return <div className="grow-row" key={record.id}>
-              <div><strong>{person?.name || "Employee"}</strong><small>{record.work_date} · {dateTime(record.check_in_at)}</small></div>
+              <div><strong>{person?.name || "Employee"}</strong><small>{record.work_date} · {dateTime(record.check_in_at)}</small>{record.check_in_proof_path && <a className="text-action" href={record.check_in_proof_path} target="_blank" rel="noreferrer">View check-in selfie</a>}</div>
               <span className={`status ${record.status}`}>{record.status.replace("_", " ")}</span>
             </div>;
           })}

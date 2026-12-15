@@ -2,9 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, Check, RotateCcw, X } from "lucide-react";
 import { toast } from "sonner";
 
-type Props = { title: string; onConfirm: (file: File) => void; onClose: () => void };
+type Props = {
+  title: string;
+  onConfirm: (file: File) => void;
+  onClose: () => void;
+  unavailableMessage?: string;
+  requireUserFacingCamera?: boolean;
+  cameraFacingMode?: "user" | "environment";
+};
 
-export default function LiveCameraCapture({ title, onConfirm, onClose }: Props) {
+export default function LiveCameraCapture({ title, onConfirm, onClose, unavailableMessage, requireUserFacingCamera = false, cameraFacingMode = "user" }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [preview, setPreview] = useState<string>();
@@ -14,11 +21,15 @@ export default function LiveCameraCapture({ title, onConfirm, onClose }: Props) 
   const stop = () => { streamRef.current?.getTracks().forEach((track) => track.stop()); streamRef.current = null; };
   const start = async () => {
     stop(); setReady(false); setError(undefined); setPreview(undefined);
-    if (!navigator.mediaDevices?.getUserMedia) { setError("Camera is unavailable. Use HTTPS or a camera-enabled browser."); return; }
+    if (!navigator.mediaDevices?.getUserMedia) { setError(unavailableMessage || "Camera is unavailable. Use HTTPS or a camera-enabled browser."); return; }
     try {
       let stream: MediaStream;
-      try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "user" }, width: { ideal: 720 }, height: { ideal: 960 } }, audio: false }); }
-      catch { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
+      if (requireUserFacingCamera) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: "user" }, width: { ideal: 720 }, height: { ideal: 960 } }, audio: false });
+      } else {
+        try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: cameraFacingMode }, width: { ideal: 720 }, height: { ideal: 960 } }, audio: false }); }
+        catch { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
+      }
       streamRef.current = stream;
       const video = videoRef.current;
       if (!video) return;
@@ -26,7 +37,8 @@ export default function LiveCameraCapture({ title, onConfirm, onClose }: Props) 
       await new Promise<void>((resolve) => { const done = () => resolve(); video.addEventListener("loadedmetadata", done, { once: true }); window.setTimeout(resolve, 1500); });
       await video.play(); setReady(true);
     } catch (captureError) {
-      setError(captureError instanceof DOMException && captureError.name === "NotAllowedError" ? "Camera permission was denied. Allow camera access and try again." : "Could not open the camera. Try another camera or browser.");
+      stop();
+      setError(unavailableMessage || (captureError instanceof DOMException && captureError.name === "NotAllowedError" ? "Camera permission was denied. Allow camera access and try again." : "Could not open the camera. Try another camera or browser."));
     }
   };
   useEffect(() => { void start(); return stop; }, []);

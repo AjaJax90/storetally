@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { BarChart3, Box, Building2, CalendarCheck, Camera, Check, Clock3, DollarSign, LayoutDashboard, LogOut, Plus, Search, Settings, ShoppingBag, Store as StoreIcon, Trash2, UserRound, UsersRound } from "lucide-react";
-import { getLatestStaffInvitation, generateStaffInvitation, listStaff, listStaffApplications, loadAccount, loadCloudRows, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
+import { getLatestStaffInvitation, generateStaffInvitation, listAttendanceRecords, listStaff, listStaffApplications, loadAccount, loadCloudRows, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
 import type { BusinessRole } from "@/lib/roleAccess";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
 import OwnerSettingsPanel from "@/components/OwnerSettingsPanel";
@@ -43,6 +43,7 @@ export default function OwnerDashboard() {
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [staff, setStaff] = useState<StoreRosterMember[]>([]);
   const [applications, setApplications] = useState<StaffApplication[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [statuses, setStatuses] = useState<StatusRow[]>([]);
   const [eod, setEod] = useState<Record<string, unknown>[]>([]);
   const [actionOpen, setActionOpen] = useState(false);
@@ -77,6 +78,7 @@ export default function OwnerDashboard() {
           setSales(JSON.parse(localStorage.getItem(`storetally-${selected.id}-sales`) || "[]"));
           setProducts(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inventory`) || "[]"));
           setInquiries(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inquiries`) || "[]"));
+          setAttendanceRecords(JSON.parse(localStorage.getItem(`storetally-${selected.id}-attendance`) || "[]"));
           return;
         }
         const auth = await supabase.auth.getUser();
@@ -101,16 +103,17 @@ export default function OwnerDashboard() {
   }, [navigate]);
 
   const refresh = async (storeId: string) => {
-    const [salesRows, inventoryRows, inquiryRows, staffRows, apps, statusRows, eodRows] = await Promise.all([
+    const [salesRows, inventoryRows, inquiryRows, staffRows, apps, attendanceRows, statusRows, eodRows] = await Promise.all([
       loadCloudRows<Sale>("sales", storeId),
       loadCloudRows<Product>("inventory", storeId),
       loadCloudRows<Inquiry>("inquiries", storeId).catch(() => []),
       listStaff(storeId),
       listStaffApplications(storeId),
+      listAttendanceRecords(storeId),
       supabase ? supabase.from("staff_status_logs").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).then(({ data }) => data || []) : Promise.resolve([]),
       supabase ? supabase.from("eod_reconciliations").select("*").eq("store_id", storeId).order("date", { ascending: false }).then(({ data }) => data || []) : Promise.resolve([]),
     ]);
-    setSales(salesRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStaff(staffRows); setApplications(apps); setStatuses(statusRows as StatusRow[]); setEod(eodRows);
+    setSales(salesRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStaff(staffRows); setApplications(apps); setAttendanceRecords(attendanceRows); setStatuses(statusRows as StatusRow[]); setEod(eodRows);
   };
 
   useEffect(() => {
@@ -124,19 +127,21 @@ export default function OwnerDashboard() {
           setSales(JSON.parse(localStorage.getItem(`storetally-${storeId}-sales`) || "[]"));
           setProducts(JSON.parse(localStorage.getItem(`storetally-${storeId}-inventory`) || "[]"));
           setInquiries(JSON.parse(localStorage.getItem(`storetally-${storeId}-inquiries`) || "[]"));
+          setAttendanceRecords(JSON.parse(localStorage.getItem(`storetally-${storeId}-attendance`) || "[]"));
           return;
         }
-        const [salesRows, inventoryRows, inquiryRows, staffRows, apps, statusRows, eodRows] = await Promise.all([
+        const [salesRows, inventoryRows, inquiryRows, staffRows, apps, attendanceRows, statusRows, eodRows] = await Promise.all([
           loadCloudRows<Sale>("sales", storeId),
           loadCloudRows<Product>("inventory", storeId),
           loadCloudRows<Inquiry>("inquiries", storeId),
           listStaff(storeId),
           listStaffApplications(storeId),
+          listAttendanceRecords(storeId),
           supabase.from("staff_status_logs").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).then(({ data, error }) => { if (error) throw error; return data || []; }),
           supabase.from("eod_reconciliations").select("*").eq("store_id", storeId).order("date", { ascending: false }).then(({ data, error }) => { if (error) throw error; return data || []; }),
         ]);
         if (!active) return;
-        setSales(salesRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStaff(staffRows); setApplications(apps); setStatuses(statusRows as StatusRow[]); setEod(eodRows);
+        setSales(salesRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStaff(staffRows); setApplications(apps); setAttendanceRecords(attendanceRows); setStatuses(statusRows as StatusRow[]); setEod(eodRows);
       } catch (error) {
         if (active) toast.error("Could not load business data", { description: error instanceof Error ? error.message : "Try refreshing." });
       }
@@ -160,7 +165,7 @@ export default function OwnerDashboard() {
     const next = businesses.find((business) => business.id === businessId && business.role === "owner");
     if (!next || next.id === store?.id) return;
     localStorage.setItem("current_store_id", next.id);
-    setSales([]); setProducts([]); setInquiries([]); setStaff([]); setApplications([]); setStatuses([]); setEod([]);
+    setSales([]); setProducts([]); setInquiries([]); setStaff([]); setApplications([]); setAttendanceRecords([]); setStatuses([]); setEod([]);
     setTab("dashboard");
     setActionOpen(false);
     setStore(next);
@@ -234,7 +239,7 @@ export default function OwnerDashboard() {
       {tab === "dashboard" && <OwnerOverview ownerName={userName} store={store} sales={sales} products={products} staffCount={staff.length} pendingCount={pendingCount} onNavigate={setTab} />}
       {tab === "inventory" && <Inventory owner store={store} products={products} setProducts={setProducts} staffName={userName} />}
       {tab === "sales" && <SalesSection store={store} sales={sales} products={products} onSaveSale={saveSale} />}
-      {tab === "attendance" && <AttendanceSection staff={staff} statuses={statuses} />}
+      {tab === "attendance" && <AttendanceSection staff={staff} statuses={statuses} records={attendanceRecords} />}
       {tab === "team" && <OwnerStaff store={store} staff={staff} applications={applications} statuses={statuses} onReview={async (app, status) => {
         try {
           await reviewStaffApplication(app, status);
@@ -310,7 +315,7 @@ function SalesSection({ store, sales, products, onSaveSale }: {
   </>;
 }
 
-function AttendanceSection({ staff, statuses }: { staff: StoreRosterMember[]; statuses: StatusRow[] }) {
+function AttendanceSection({ staff, statuses, records }: { staff: StoreRosterMember[]; statuses: StatusRow[]; records: AttendanceRecord[] }) {
   return <>
     <div className="page-heading"><div><p className="eyebrow">ATTENDANCE</p><h1>Team attendance</h1></div></div>
     <section className="panel"><div className="panel-head"><h2>Today’s status</h2><span>{staff.length} team members</span></div>{staff.length ? staff.map((person) => {
@@ -318,6 +323,10 @@ function AttendanceSection({ staff, statuses }: { staff: StoreRosterMember[]; st
       const status = latest?.status || "off_duty";
       return <div className="person-row" key={person.id}><div className="avatar">{person.name.slice(0, 2).toUpperCase()}</div><div><strong>{person.name}</strong><small>{person.role === "owner" ? "Owner" : person.role === "manager" ? "Manager" : "Staff"}</small></div><span className={`status ${status}`}>{status.replace("_", " ")}</span></div>;
     }) : <Empty action="No team members added" />}</section>
+    <section className="panel"><div className="panel-head"><h2>Check-in evidence</h2><span>Recent records</span></div>{records.length ? records.slice(0, 20).map((record) => {
+      const person = staff.find((member) => member.id === record.staff_id);
+      return <div className="grow-row" key={record.id}><div><strong>{person?.name || "Employee"}</strong><small>{record.work_date} · {record.check_in_at ? new Date(record.check_in_at).toLocaleTimeString() : "No check-in time"}</small></div>{record.check_in_proof_path && <a className="text-action" href={record.check_in_proof_path} target="_blank" rel="noreferrer">View selfie</a>}</div>;
+    }) : <Empty action="No check-in evidence recorded" />}</section>
   </>;
 }
 

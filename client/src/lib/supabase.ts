@@ -123,6 +123,32 @@ export async function loadCloudRows<T>(table: string, storeId: string, options: 
   }));
 }
 export async function upsertCloudRows<T extends { id: string }>(table: string, storeId: string, rows: T[]) { if (!rows.length) return; const { error } = await requireClient().from(table).upsert(rows.map((row) => ({ store_id: storeId, id: row.id, data: row })), { onConflict: "store_id,id" }); if (error) throw error; }
+export async function recordSmartSale(input: {
+  storeId: string;
+  staffId: string;
+  saleId: string;
+  payment: "Cash" | "Transfer" | "POS" | "Debt";
+  inventoryId?: string;
+  newInventory?: Record<string, unknown>;
+}) {
+  const { data, error } = await requireClient().rpc("record_staff_sale", {
+    p_store_id: input.storeId,
+    p_staff_id: input.staffId,
+    p_sale_id: input.saleId,
+    p_payment: input.payment,
+    p_inventory_id: input.inventoryId || null,
+    p_new_inventory: input.newInventory || null,
+  });
+  if (error) throw error;
+  if (!data || typeof data !== "object") throw new Error("Sale was saved without returning the updated stock.");
+  const result = data as Record<string, unknown>;
+  const saleAmount = Number(result.sale_amount);
+  const stockLeft = Number(result.stock_left);
+  if (typeof result.item_name !== "string" || !Number.isFinite(saleAmount) || !Number.isInteger(stockLeft) || stockLeft < 0) {
+    throw new Error("Sale was saved without valid item and stock details.");
+  }
+  return { itemName: result.item_name, saleAmount, stockLeft };
+}
 export async function updateStore(storeId: string, patch: Partial<CloudStore>) { const { error } = await requireClient().from("stores").update(patch).eq("id", storeId); if (error) throw error; }
 export async function uploadProof(
   storeId: string,
