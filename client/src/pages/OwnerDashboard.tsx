@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { BarChart3, Box, Building2, CalendarCheck, Camera, Check, Clock3, DollarSign, LayoutDashboard, LogOut, Plus, Search, Settings, ShoppingBag, Store as StoreIcon, Trash2, UserRound, UsersRound } from "lucide-react";
-import { getLatestStaffInvitation, generateStaffInvitation, listAttendanceRecords, listStaff, listStaffApplications, loadAccount, loadCloudRows, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
+import { getLatestStaffInvitation, generateStaffInvitation, getSupabaseErrorMessage, listAttendanceRecords, listStaff, listStaffApplications, loadAccount, loadCloudRows, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
 import type { BusinessRole } from "@/lib/roleAccess";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
 import OwnerSettingsPanel from "@/components/OwnerSettingsPanel";
@@ -143,7 +143,8 @@ export default function OwnerDashboard() {
         if (!active) return;
         setSales(salesRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStaff(staffRows); setApplications(apps); setAttendanceRecords(attendanceRows); setStatuses(statusRows as StatusRow[]); setEod(eodRows);
       } catch (error) {
-        if (active) toast.error("Could not load business data", { description: error instanceof Error ? error.message : "Try refreshing." });
+        console.error("StoreTally owner business data load failed", error);
+        if (active) toast.error("Could not load business data", { description: getSupabaseErrorMessage(error) });
       }
     };
     void load();

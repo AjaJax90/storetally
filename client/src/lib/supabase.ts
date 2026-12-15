@@ -22,6 +22,18 @@ export type InAppNotification = { id: string; store_id: string; user_id: string;
 export type StaffApplication = { id: string; store_id: string; auth_user_id?: string | null; name: string; phone?: string | null; email: string; status: "pending" | "approved" | "rejected" | "suspended" | "deactivated"; reviewed_at?: string | null; reviewed_by?: string | null; created_at: string };
 function requireClient() { if (!supabase) throw new Error("Supabase is not configured for this environment."); return supabase; }
 
+export function getSupabaseErrorMessage(error: unknown) {
+  if (error instanceof Error) return error.message;
+  if (typeof error !== "object" || error === null) return "Unknown error.";
+  const value = error as { message?: unknown; code?: unknown; details?: unknown; hint?: unknown };
+  return [
+    value.message,
+    value.details,
+    value.hint,
+    typeof value.code === "string" ? `code=${value.code}` : undefined,
+  ].filter((part): part is string => typeof part === "string" && part.length > 0).join(" | ") || "Unknown error.";
+}
+
 export async function loadAccount(authUser?: SupabaseAuthUser): Promise<CloudAccount> {
   const client = requireClient();
   const user = authUser || (await client.auth.getUser()).data.user;

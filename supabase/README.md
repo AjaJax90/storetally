@@ -13,6 +13,10 @@ The migration also grants the authenticated role self-scoped access to
 `profiles` and membership-scoped reads of `stores` and `store_members`. If login
 authenticates but then fails with `403` errors for those tables, re-run the
 updated compatibility migration in the same Supabase project used by the app.
+It grants inventory and sales access through store-permission policies.
+The owner-business RPC uses a UUID-derived join code, so it does not depend on
+the schema where pgcrypto is installed. It also safely handles projects whose
+store-creation trigger has already inserted the owner membership.
 
 Do not run [`schema.sql`](./schema.sql) or the legacy migrations against this
 project; they expect text IDs and a different table shape. This repository does

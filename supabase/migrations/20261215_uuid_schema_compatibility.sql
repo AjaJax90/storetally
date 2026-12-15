@@ -451,10 +451,13 @@ grant execute on function public.is_store_staff_self(uuid, uuid) to authenticate
 
 grant select, insert, update on public.profiles to authenticated;
 grant select on public.stores, public.store_members to authenticated;
+grant select, insert, update, delete on public.inventory, public.sales to authenticated;
 
 alter table public.profiles enable row level security;
 alter table public.stores enable row level security;
 alter table public.store_members enable row level security;
+alter table public.inventory enable row level security;
+alter table public.sales enable row level security;
 
 drop policy if exists profiles_select_self on public.profiles;
 create policy profiles_select_self on public.profiles for select
@@ -473,6 +476,34 @@ create policy stores_member_select on public.stores for select
 drop policy if exists members_self_or_owner_select on public.store_members;
 create policy members_self_or_owner_select on public.store_members for select
   using (user_id = auth.uid() or public.is_store_owner(store_id));
+
+drop policy if exists storetally_inventory_select on public.inventory;
+create policy storetally_inventory_select on public.inventory for select to authenticated
+  using (public.has_store_permission(store_id, 'inventory.read'));
+drop policy if exists storetally_inventory_insert on public.inventory;
+create policy storetally_inventory_insert on public.inventory for insert to authenticated
+  with check (public.has_store_permission(store_id, 'inventory.write'));
+drop policy if exists storetally_inventory_update on public.inventory;
+create policy storetally_inventory_update on public.inventory for update to authenticated
+  using (public.has_store_permission(store_id, 'inventory.write'))
+  with check (public.has_store_permission(store_id, 'inventory.write'));
+drop policy if exists storetally_inventory_delete on public.inventory;
+create policy storetally_inventory_delete on public.inventory for delete to authenticated
+  using (public.has_store_permission(store_id, 'inventory.delete'));
+
+drop policy if exists storetally_sales_select on public.sales;
+create policy storetally_sales_select on public.sales for select to authenticated
+  using (public.has_store_permission(store_id, 'sales.read'));
+drop policy if exists storetally_sales_insert on public.sales;
+create policy storetally_sales_insert on public.sales for insert to authenticated
+  with check (public.has_store_permission(store_id, 'sales.write'));
+drop policy if exists storetally_sales_update on public.sales;
+create policy storetally_sales_update on public.sales for update to authenticated
+  using (public.has_store_permission(store_id, 'sales.write'))
+  with check (public.has_store_permission(store_id, 'sales.write'));
+drop policy if exists storetally_sales_delete on public.sales;
+create policy storetally_sales_delete on public.sales for delete to authenticated
+  using (public.has_store_permission(store_id, 'sales.delete'));
 
 grant select, insert, update, delete on public.customers, public.inquiries, public.attendance to authenticated;
 grant select, insert, update, delete on public.store_staff, public.attendance_records, public.staff_status_logs,
@@ -742,7 +773,7 @@ begin
     where user_id = auth.uid() and status = 'pending'
   ) then raise exception 'Staff and manager accounts cannot create businesses.'; end if;
 
-  join_code := upper(substr(encode(gen_random_bytes(5), 'hex'), 1, 10));
+  join_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
   insert into public.stores(
     id, owner_user_id, business_name, shop_name, location, phone,
     business_category, logo_base64, owner_phone, business_join_code
@@ -754,7 +785,9 @@ begin
   returning * into created_store;
 
   insert into public.store_members(id, store_id, user_id, role, status)
-  values (gen_random_uuid(), created_store.id, auth.uid(), 'owner', 'active');
+  values (gen_random_uuid(), created_store.id, auth.uid(), 'owner', 'active')
+  on conflict (store_id, user_id) do update
+    set role = 'owner', status = 'active';
   insert into public.store_invitation_codes(store_id, code, expires_at)
   values (created_store.id, join_code, now() + interval '7 days');
   return created_store;

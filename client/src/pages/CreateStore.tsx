@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ImagePlus, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { createBusinessForUser, getStaffApplicationForUser, loadAccount, supabase, supabaseConfigured, type CloudAccount } from "@/lib/supabase";
+import { createBusinessForUser, getStaffApplicationForUser, getSupabaseErrorMessage, loadAccount, supabase, supabaseConfigured, type CloudAccount } from "@/lib/supabase";
 import { useLocation } from "wouter";
 import { dashboardPathForRole } from "@/lib/roleAccess";
 
@@ -17,18 +17,6 @@ const businessCategories = [
   "Other",
 ];
 const MAX_LOGO_SIZE = 3 * 1024 * 1024;
-
-function getErrorDescription(error: unknown) {
-  if (error instanceof Error) return error.message;
-  if (typeof error !== "object" || error === null) return "Unknown error.";
-  const value = error as { message?: unknown; code?: unknown; details?: unknown; hint?: unknown };
-  return [
-    value.message,
-    value.details,
-    value.hint,
-    typeof value.code === "string" ? `code=${value.code}` : undefined,
-  ].filter((part): part is string => typeof part === "string" && part.length > 0).join(" | ") || "Unknown error.";
-}
 
 export default function CreateStore() {
   const [, navigate] = useLocation();
@@ -104,7 +92,7 @@ export default function CreateStore() {
       navigate("/dashboard/owner");
     } catch (error) {
       console.error("StoreTally business registration failed", error);
-      toast.error("Could not register business", { description: getErrorDescription(error) });
+      toast.error("Could not register business", { description: getSupabaseErrorMessage(error) });
     } finally {
       setBusy(false);
     }
