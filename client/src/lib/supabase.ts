@@ -1,5 +1,6 @@
 import { createClient, type User as SupabaseAuthUser } from "@supabase/supabase-js";
 import type { BusinessRole } from "./roleAccess";
+import { mapSupabaseDataRow } from "./supabaseRows";
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim().replace(/\/$/, "");
 const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
@@ -26,25 +27,47 @@ export async function loadAccount(authUser?: SupabaseAuthUser): Promise<CloudAcc
   const user = authUser || (await client.auth.getUser()).data.user;
   console.error("StoreTally STEP", "loadAccount:start", { userId: user?.id || null });
   if (!user) throw new Error("Your session has expired. Please log in again.");
-  let { data: profile, error: profileError } = await client.from("profiles").select("id,name,gender,phone").eq("id", user.id).maybeSingle();
+  let { data: profile, error: profileError } = await client.from("profiles").select("id,email,full_name").eq("id", user.id).maybeSingle();
   console.error("StoreTally STEP", "loadAccount:profiles", { userId: user.id, hasProfile: Boolean(profile), error: profileError || null });
   if (!profile && !profileError) {
     const metadata = user.user_metadata || {};
     const email = user.email || "";
-    const result = await client.from("profiles").insert({ id: user.id, email, name: metadata.name || email.split("@")[0] || "Store owner", gender: metadata.gender || "nonbinary", phone: metadata.phone || null }).select("id,name,gender,phone").single();
+    const result = await client.from("profiles").insert({ id: user.id, email, full_name: metadata.name || email.split("@")[0] || "Store owner" }).select("id,email,full_name").single();
     profile = result.data;
     profileError = result.error;
     console.error("StoreTally STEP", "loadAccount:profileInsert", { userId: user.id, hasProfile: Boolean(profile), error: profileError || null });
   }
-  const { data: memberships, error: membershipError } = await client.from("store_members").select("store_id,role").eq("user_id", user.id);
+  const { data: memberships, error: membershipError } = await client.from("store_members").select("store_id,role,status").eq("user_id", user.id);
   console.error("StoreTally STEP", "loadAccount:store_members", { userId: user.id, count: memberships?.length || 0, error: membershipError || null });
   if (profileError) throw profileError;
   if (membershipError) throw membershipError;
-  const ids = (memberships || []).map((membership) => membership.store_id);
-  const { data: stores, error: storeError } = ids.length ? await client.from("stores").select("id,name,location,business_category,store_phone,description,currency_code,logo_base64,owner_phone,owner_user_id").in("id", ids) : { data: [], error: null };
+  const activeMemberships = (memberships || []).filter((membership) => !membership.status || ["active", "approved"].includes(membership.status));
+  const ids = activeMemberships.map((membership) => membership.store_id);
+  const { data: stores, error: storeError } = ids.length ? await client.from("stores").select("id,owner_user_id,business_name,shop_name,location,phone,business_category,description,currency_code,logo_base64,owner_phone").in("id", ids) : { data: [], error: null };
   console.error("StoreTally STEP", "loadAccount:stores", { userId: user.id, requestedIds: ids, count: stores?.length || 0, error: storeError || null });
   if (storeError) throw storeError;
-  const account = { authUser: user, profile: (profile || { id: user.id, name: user.email?.split("@")[0] || "Store owner", gender: "nonbinary" }) as CloudAccount["profile"], stores: (stores || []).map((store) => ({ ...store, role: memberships?.find((membership) => membership.store_id === store.id)?.role || "staff" })) as CloudStore[] };
+  const account: CloudAccount = {
+    authUser: user,
+    profile: {
+      id: user.id,
+      name: profile?.full_name || user.user_metadata?.name || user.email?.split("@")[0] || "Store owner",
+      gender: "nonbinary",
+      phone: typeof user.user_metadata?.phone === "string" ? user.user_metadata.phone : undefined,
+    },
+    stores: (stores || []).map((store) => ({
+      id: store.id,
+      name: store.business_name || store.shop_name || "Unnamed store",
+      location: store.location || "",
+      business_category: store.business_category || undefined,
+      store_phone: store.phone || null,
+      description: store.description || "",
+      currency_code: store.currency_code || "NGN",
+      logo_base64: store.logo_base64 || undefined,
+      owner_phone: store.owner_phone || store.phone || undefined,
+      owner_user_id: store.owner_user_id || undefined,
+      role: activeMemberships.find((membership) => membership.store_id === store.id)?.role || "staff",
+    })) as CloudStore[],
+  };
   console.error("StoreTally STEP", "loadAccount:return", { userId: user.id, profileId: account.profile?.id || null, storeIds: account.stores.map((store) => store?.id || null) });
   return account;
 }
@@ -66,9 +89,7 @@ export async function signUpAccount(input: { email: string; password: string; na
   const { error: profileError } = await client.from("profiles").upsert({
     id: data.user.id,
     email: input.email.trim(),
-    name: input.name.trim(),
-    phone: input.phone.trim(),
-    gender: "nonbinary",
+    full_name: input.name.trim(),
   }, { onConflict: "id" });
   if (profileError) throw profileError;
   return { needsEmailConfirmation: false as const, account: await loadAccount(data.user) };
@@ -84,7 +105,17 @@ export async function createBusinessForUser(input: { name: string; category: str
   if (error) throw error;
   const created = Array.isArray(data) ? data[0] : data;
   if (!created?.id) throw new Error("Business registration did not return a business.");
-  return { ...created, role: "owner" as const } as CloudStore;
+  return {
+    id: created.id,
+    name: created.business_name || created.shop_name || input.name.trim(),
+    location: created.location || input.location.trim(),
+    business_category: created.business_category || input.category,
+    store_phone: created.phone || input.phone.trim(),
+    owner_phone: created.owner_phone || created.phone || input.phone.trim(),
+    logo_base64: created.logo_base64 || input.logoBase64,
+    owner_user_id: created.owner_user_id,
+    role: "owner",
+  } as CloudStore;
 }
 export async function signOut() { if (supabase) await supabase.auth.signOut(); }
 async function signedProofUrl(storeId: string, value: string) {
@@ -115,14 +146,76 @@ export async function resolveProofUrls<T>(value: T, storeId: string): Promise<T>
   return await visit(value) as T;
 }
 export async function loadCloudRows<T>(table: string, storeId: string, options: { resolveProofs?: boolean } = {}): Promise<T[]> {
-  const { data, error } = await requireClient().from(table).select("id,data").eq("store_id", storeId);
+  const { data, error } = await requireClient().from(table).select("*").eq("store_id", storeId);
   if (error) throw error;
-  return Promise.all((data || []).map(async (row) => {
-    const value = { ...(row.data as T), id: row.id };
+  return await Promise.all((data || []).map(async (row) => {
+    const value = mapSupabaseDataRow(table, row as Record<string, unknown>);
     return options.resolveProofs === false ? value : resolveProofUrls(value, storeId);
-  }));
+  })) as T[];
 }
-export async function upsertCloudRows<T extends { id: string }>(table: string, storeId: string, rows: T[]) { if (!rows.length) return; const { error } = await requireClient().from(table).upsert(rows.map((row) => ({ store_id: storeId, id: row.id, data: row })), { onConflict: "store_id,id" }); if (error) throw error; }
+const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+async function databaseRowId(table: string, storeId: string, id: string) {
+  if (uuidPattern.test(id)) return id;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${table}:${storeId}:${id}`)));
+  digest[6] = (digest[6] & 0x0f) | 0x50;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const hex = Array.from(digest.slice(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+export async function upsertCloudRows<T extends { id: string }>(table: string, storeId: string, rows: T[]) {
+  if (!rows.length) return;
+  if (table !== "inventory" && table !== "sales") {
+    const { error } = await requireClient()
+      .from(table)
+      .upsert(rows.map((row) => ({ store_id: storeId, id: row.id, data: row })), { onConflict: "store_id,id" });
+    if (error) throw error;
+    return;
+  }
+  const client = requireClient();
+  const { data: authData, error: authError } = await client.auth.getUser();
+  if (authError) throw authError;
+  if (!authData.user) throw new Error("Sign in before saving inventory or sales.");
+  const normalized = await Promise.all(rows.map(async (row) => {
+    const id = await databaseRowId(table, storeId, row.id);
+    if (table === "inventory") {
+      const item = row as T & Record<string, unknown>;
+      return {
+        id,
+        store_id: storeId,
+        product_name: String(item.name || item.product_name || ""),
+        category: typeof item.category === "string" ? item.category : null,
+        sku: typeof item.sku === "string" ? item.sku : null,
+        quantity: Number(item.quantity || 0),
+        purchase_price: Number(item.costPrice ?? item.purchase_price ?? 0),
+        selling_price: Number(item.price ?? item.selling_price ?? 0),
+        low_stock_threshold: Number(item.low_stock_threshold ?? 3),
+        image_url: typeof item.image === "string" ? item.image : typeof item.image_url === "string" ? item.image_url : null,
+        data: { ...item, id: row.id },
+      };
+    }
+    const sale = row as T & Record<string, unknown>;
+    const inventoryId = typeof sale.inventory_id === "string"
+      ? await databaseRowId("inventory", storeId, sale.inventory_id)
+      : null;
+    const quantity = Number(sale.quantity || 1);
+    const total = Number(sale.amount ?? sale.total_amount ?? 0);
+    return {
+      id,
+      store_id: storeId,
+      inventory_id: inventoryId,
+      product_name: String(sale.item || sale.product_name || ""),
+      quantity,
+      unit_price: quantity > 0 ? total / quantity : 0,
+      total_amount: total,
+      sold_by: authData.user.id,
+      sale_date: String(sale.date || new Date().toISOString().slice(0, 10)),
+      payment_method: typeof sale.payment === "string" ? sale.payment : null,
+      data: { ...sale, id: row.id },
+    };
+  }));
+  const { error } = await client.from(table).upsert(normalized, { onConflict: "id" });
+  if (error) throw error;
+}
 export async function recordSmartSale(input: {
   storeId: string;
   staffId: string;
@@ -149,7 +242,22 @@ export async function recordSmartSale(input: {
   }
   return { itemName: result.item_name, saleAmount, stockLeft };
 }
-export async function updateStore(storeId: string, patch: Partial<CloudStore>) { const { error } = await requireClient().from("stores").update(patch).eq("id", storeId); if (error) throw error; }
+export async function updateStore(storeId: string, patch: Partial<CloudStore>) {
+  const { error } = await requireClient().rpc("update_store_profile", {
+    p_store_id: storeId,
+    p_patch: {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.location !== undefined ? { location: patch.location } : {}),
+      ...(patch.store_phone !== undefined ? { phone: patch.store_phone } : {}),
+      ...(patch.business_category !== undefined ? { business_category: patch.business_category } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      ...(patch.currency_code !== undefined ? { currency_code: patch.currency_code } : {}),
+      ...(patch.logo_base64 !== undefined ? { logo_base64: patch.logo_base64 } : {}),
+      ...(patch.owner_phone !== undefined ? { owner_phone: patch.owner_phone } : {}),
+    },
+  });
+  if (error) throw error;
+}
 export async function uploadProof(
   storeId: string,
   file: File,
@@ -215,22 +323,34 @@ export async function createStaffApplication(application: Omit<StaffApplication,
     if (error) throw error;
     const submitted = Array.isArray(data) ? data[0] : data;
     if (!submitted) throw new Error("The staff application could not be submitted.");
-    return submitted as StaffApplication;
+    return mapStaffApplication(submitted as Record<string, unknown>);
   }
-  if (!application.store_id) throw new Error("The staff application is missing its store.");
-  const { data, error } = await client.from("staff_applications").insert({
-    store_id: application.store_id,
-    auth_user_id: application.auth_user_id,
-    name: application.name,
-    phone: application.phone || null,
-    email: application.email,
-    status: "pending",
-  }).select("*").single();
-  if (error) throw error;
-  return data as StaffApplication;
+  throw new Error("A valid business invitation code is required to submit a staff application.");
 }
-export async function listStaffApplications(storeId: string) { const { data, error } = await requireClient().from("staff_applications").select("*").eq("store_id", storeId).order("created_at", { ascending: false }); if (error) throw error; return (data || []) as StaffApplication[]; }
-export async function getStaffApplicationForUser(authUserId: string) { const { data, error } = await requireClient().from("staff_applications").select("*").eq("auth_user_id", authUserId).order("created_at", { ascending: false }).limit(1).maybeSingle(); if (error) throw error; return data as StaffApplication | null; }
+function mapStaffApplication(row: Record<string, unknown>): StaffApplication {
+  return {
+    id: String(row.id),
+    store_id: String(row.store_id),
+    auth_user_id: typeof row.user_id === "string" ? row.user_id : null,
+    name: String(row.applicant_name || ""),
+    phone: typeof row.phone === "string" ? row.phone : null,
+    email: String(row.email || ""),
+    status: row.status as StaffApplication["status"],
+    reviewed_at: typeof row.reviewed_at === "string" ? row.reviewed_at : null,
+    reviewed_by: typeof row.reviewed_by === "string" ? row.reviewed_by : null,
+    created_at: String(row.created_at || ""),
+  };
+}
+export async function listStaffApplications(storeId: string) {
+  const { data, error } = await requireClient().from("staff_join_requests").select("*").eq("store_id", storeId).order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data || []).map((row) => mapStaffApplication(row as Record<string, unknown>));
+}
+export async function getStaffApplicationForUser(authUserId: string) {
+  const { data, error } = await requireClient().from("staff_join_requests").select("*").eq("user_id", authUserId).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw error;
+  return data ? mapStaffApplication(data as Record<string, unknown>) : null;
+}
 export async function getLatestStaffInvitation(storeId: string) {
   const { data, error } = await requireClient().from("store_invitation_codes").select("code,expires_at,revoked_at,created_at").eq("store_id", storeId).order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (error) throw error;
@@ -292,5 +412,5 @@ export async function reviewStaffApplication(application: StaffApplication, stat
   if (error) throw error;
   const reviewed = Array.isArray(data) ? data[0] : data;
   if (!reviewed) throw new Error("The staff application review returned no result.");
-  return reviewed as StaffApplication;
+  return mapStaffApplication(reviewed as Record<string, unknown>);
 }

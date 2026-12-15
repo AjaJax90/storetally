@@ -150,7 +150,7 @@ export default function OwnerDashboard() {
     if (supabase) {
       channel = supabase.channel(`owner-${store.id}`)
         .on("postgres_changes", { event: "*", schema: "public", table: "sales", filter: `store_id=eq.${store.id}` }, () => void load())
-        .on("postgres_changes", { event: "*", schema: "public", table: "staff_applications", filter: `store_id=eq.${store.id}` }, () => void load())
+        .on("postgres_changes", { event: "*", schema: "public", table: "staff_join_requests", filter: `store_id=eq.${store.id}` }, () => void load())
         .subscribe();
     }
     const interval = window.setInterval(() => { void load(); }, 15000);
