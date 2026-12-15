@@ -18,6 +18,18 @@ const businessCategories = [
 ];
 const MAX_LOGO_SIZE = 3 * 1024 * 1024;
 
+function getErrorDescription(error: unknown) {
+  if (error instanceof Error) return error.message;
+  if (typeof error !== "object" || error === null) return "Unknown error.";
+  const value = error as { message?: unknown; code?: unknown; details?: unknown; hint?: unknown };
+  return [
+    value.message,
+    value.details,
+    value.hint,
+    typeof value.code === "string" ? `code=${value.code}` : undefined,
+  ].filter((part): part is string => typeof part === "string" && part.length > 0).join(" | ") || "Unknown error.";
+}
+
 export default function CreateStore() {
   const [, navigate] = useLocation();
   const [account, setAccount] = useState<CloudAccount>();
@@ -91,7 +103,8 @@ export default function CreateStore() {
       toast.success(account.stores.some((store) => store.role === "owner") ? "Business added" : "First business registered");
       navigate("/dashboard/owner");
     } catch (error) {
-      toast.error("Could not register business", { description: error instanceof Error ? error.message : "Try again." });
+      console.error("StoreTally business registration failed", error);
+      toast.error("Could not register business", { description: getErrorDescription(error) });
     } finally {
       setBusy(false);
     }

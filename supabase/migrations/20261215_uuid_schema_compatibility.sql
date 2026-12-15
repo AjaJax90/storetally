@@ -449,6 +449,31 @@ grant execute on function public.is_store_owner(uuid) to authenticated;
 grant execute on function public.has_store_permission(uuid, text) to authenticated;
 grant execute on function public.is_store_staff_self(uuid, uuid) to authenticated;
 
+grant select, insert, update on public.profiles to authenticated;
+grant select on public.stores, public.store_members to authenticated;
+
+alter table public.profiles enable row level security;
+alter table public.stores enable row level security;
+alter table public.store_members enable row level security;
+
+drop policy if exists profiles_select_self on public.profiles;
+create policy profiles_select_self on public.profiles for select
+  using (id = auth.uid());
+drop policy if exists profiles_insert_self on public.profiles;
+create policy profiles_insert_self on public.profiles for insert
+  with check (id = auth.uid());
+drop policy if exists profiles_update_self on public.profiles;
+create policy profiles_update_self on public.profiles for update
+  using (id = auth.uid()) with check (id = auth.uid());
+
+drop policy if exists stores_member_select on public.stores;
+create policy stores_member_select on public.stores for select
+  using (public.is_store_member(id));
+
+drop policy if exists members_self_or_owner_select on public.store_members;
+create policy members_self_or_owner_select on public.store_members for select
+  using (user_id = auth.uid() or public.is_store_owner(store_id));
+
 grant select, insert, update, delete on public.customers, public.inquiries, public.attendance to authenticated;
 grant select, insert, update, delete on public.store_staff, public.attendance_records, public.staff_status_logs,
   public.visual_checks, public.eod_reconciliations, public.store_hours, public.store_attendance_settings,
@@ -1123,5 +1148,7 @@ begin
   end if;
 end;
 $$;
+
+notify pgrst, 'reload schema';
 
 commit;
