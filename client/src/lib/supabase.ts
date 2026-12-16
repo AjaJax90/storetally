@@ -90,7 +90,7 @@ export async function signUpAccount(input: { email: string; password: string; na
     email: input.email,
     password: input.password,
     options: {
-      data: { name: input.name, phone: input.phone, gender: "nonbinary" },
+      data: { name: input.name, phone: input.phone, gender: "nonbinary", account_type: "owner" },
       emailRedirectTo: `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/auth/callback`,
     },
   });

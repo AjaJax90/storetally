@@ -212,6 +212,11 @@ h3 { color: #342a25; font-family: 'Manrope', sans-serif; font-size: 20px; letter
 .overview-actions strong { color:#59463c; font-size:10px; }
 .overview-actions small { color:#9b8b80; font-size:8px; }
 .team-page-heading { align-items:center; }
+.settings-sheet.team-invitation-sheet { width:min(100%,520px); max-height:88vh; overflow-y:auto; }
+.team-invitation-card { margin-bottom:0; }
+.team-invitation-code { display:block; padding:13px 10px; margin:8px 0; overflow-wrap:anywhere; color:#684336; border:1px dashed #dfb4a2; border-radius:11px; background:#fff8f4; font-size:22px; font-weight:800; letter-spacing:.12em; text-align:center; }
+.team-invitation-actions { flex-wrap:wrap; margin-top:14px; }
+.team-invitation-actions button { min-height:40px; }
 .team-table-panel { padding:0; overflow:hidden; }
 .team-table-row { display:grid; grid-template-columns:minmax(220px,2fr) minmax(90px,1fr) minmax(100px,1fr) 50px; align-items:center; gap:8px; min-height:58px; padding:8px 14px; border-top:1px solid #f2e9e3; }
 .team-table-head { min-height:38px; color:#9b8b80; border-top:0; background:#fbf8f5; font-size:8px; text-transform:uppercase; }
@@ -354,6 +359,12 @@ h3 { color: #342a25; font-family: 'Manrope', sans-serif; font-size: 20px; letter
   .dashboard-header .header-actions { flex:0 0 auto; flex-wrap:nowrap; justify-content:flex-end; gap:6px; }
   .dashboard-header h1 { font-size:clamp(18px,4vw,22px); }
   .add-business-button { min-width:112px; min-height:40px; padding:0 9px; font-size:9px; }
+  .team-page-heading { flex-wrap:wrap; }
+  .team-page-heading > div { flex:1 1 100%; }
+  .team-page-heading > .primary-button { width:100%; min-height:44px; }
+  .settings-sheet.team-invitation-sheet { width:100%; max-height:90vh; padding:16px; }
+  .team-invitation-actions { flex-direction:column; }
+  .team-invitation-actions button { width:100%; }
 }
 .dashboard-shell:has(.dashboard-tabs button:nth-child(6)) .dashboard-tabs { grid-template-columns:repeat(6,minmax(0,1fr)); }
 

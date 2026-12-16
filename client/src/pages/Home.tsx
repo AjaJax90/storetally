@@ -97,6 +97,9 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
     } else if (params.has("staff_pending")) {
       toast.info("Staff application submitted", { description: "You can sign in to the staff dashboard after the owner approves your application." });
       window.history.replaceState({}, "", window.location.pathname);
+    } else if (params.has("staff_invite_required")) {
+      toast.error("Staff access requires a business invitation code", { description: "Ask the business owner for an invitation link, then apply to join their business." });
+      window.history.replaceState({}, "", window.location.pathname);
     }
   }, []);
 
@@ -145,6 +148,17 @@ function AuthScreen({ onLogin }: { onLogin: (user: User, store: Store, businesse
             return;
           }
           if (application) throw new Error(`Your staff application is ${application.status}. Contact the business owner for access.`);
+          const staffInvitation = account.authUser.user_metadata?.staffInvitation as { code?: string } | undefined;
+          const savedApplication = JSON.parse(localStorage.getItem("storetally_pending_staff_application") || "null") as { code?: string } | null;
+          const invitationCode = staffInvitation?.code || savedApplication?.code;
+          if (account.authUser.user_metadata?.account_type === "staff" || invitationCode) {
+            if (invitationCode) {
+              navigate(`/join?code=${encodeURIComponent(invitationCode)}&existing=1`);
+            } else {
+              toast.error("Staff access requires a business invitation code", { description: "Ask the business owner for an invitation link, then apply to join their business." });
+            }
+            return;
+          }
           navigate("/create-store");
           return;
         }
@@ -273,7 +287,30 @@ export default function Home() {
           || account.stores.find((store) => store.role === "staff")
           || account.stores.find((store) => store.role === "manager")
           || account.stores[0];
-        if (!activeStore) return;
+        if (!activeStore) {
+          const application = await getStaffApplicationForUser(account.authUser.id);
+          if (!active) return;
+          if (application?.status === "pending") {
+            toast.info("Your staff application is waiting for owner approval.");
+            return;
+          }
+          if (application) {
+            toast.error(`Your staff application is ${application.status}. Contact the business owner for access.`);
+            return;
+          }
+          const metadata = account.authUser.user_metadata || {};
+          const invitation = metadata.staffInvitation as { code?: string } | undefined;
+          const savedApplication = JSON.parse(localStorage.getItem("storetally_pending_staff_application") || "null") as { code?: string } | null;
+          const invitationCode = invitation?.code || savedApplication?.code;
+          if (metadata.account_type === "staff" || invitationCode) {
+            if (invitationCode) {
+              navigate(`/join?code=${encodeURIComponent(invitationCode)}&existing=1`);
+            } else {
+              toast.error("Staff access requires a business invitation code", { description: "Ask the business owner for an invitation link, then apply to join their business." });
+            }
+          }
+          return;
+        }
         const nextBusinesses = account.stores.map((store) => appStore(store, account.authUser.email || ""));
         setBusinesses(nextBusinesses);
         setSession({ user: appUser(account, activeStore), store: appStore(activeStore, account.authUser.email || ""), businesses: nextBusinesses });

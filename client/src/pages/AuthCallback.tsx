@@ -67,7 +67,17 @@ export default function AuthCallback() {
           return;
         }
         const application = await getStaffApplicationForUser(data.session.user.id);
-        navigate(application ? "/?staff_pending=1" : "/create-store");
+        if (application) {
+          navigate("/?staff_pending=1");
+          return;
+        }
+        const metadata = data.session.user.user_metadata || {};
+        const staffInvitation = metadata.staffInvitation as PendingApplication | undefined;
+        if (metadata.account_type === "staff" || staffInvitation?.code) {
+          navigate(staffInvitation?.code ? `/join?code=${encodeURIComponent(staffInvitation.code)}&existing=1` : "/?staff_invite_required=1");
+          return;
+        }
+        navigate("/create-store");
       } catch (error) {
         console.error("StoreTally auth callback completion failed", error);
         if (active) { setMessage(error instanceof Error ? error.message : "We could not finish confirming your email."); window.setTimeout(() => navigate(`/?auth_error=${encodeURIComponent(error instanceof Error ? error.message : "callback failed")}`), 1500); }

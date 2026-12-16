@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
-import { BarChart3, Box, Building2, CalendarCheck, Camera, Check, Clock3, DollarSign, LayoutDashboard, LogOut, Plus, Search, Settings, ShoppingBag, Store as StoreIcon, Trash2, UserRound, UsersRound } from "lucide-react";
+import { BarChart3, Box, Building2, CalendarCheck, Camera, Check, Clock3, DollarSign, LayoutDashboard, LogOut, Plus, Search, Settings, ShoppingBag, Store as StoreIcon, Trash2, UserRound, UsersRound, X } from "lucide-react";
 import { getLatestStaffInvitation, generateStaffInvitation, getSupabaseErrorMessage, listAttendanceRecords, listStaff, listStaffApplications, loadAccount, loadCloudRows, recordBusinessSale, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
 import type { BusinessRole } from "@/lib/roleAccess";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
@@ -493,10 +493,11 @@ function Inventory({ owner, store, products, setProducts, staffName }: { owner: 
   </>;
 }
 
-function LegacyOwnerStaff({ store, staff, applications, statuses, onReview }: { store: CloudStore; staff: StoreRosterMember[]; applications: StaffApplication[]; statuses: StatusRow[]; onReview: (app: StaffApplication, status: "approved" | "rejected") => Promise<void> }) {
+function EmployeeInvitationDialog({ store, onClose }: { store: CloudStore; onClose: () => void }) {
   const join = `${window.location.origin}${import.meta.env.BASE_URL.replace(/\/$/, "")}/join`;
   const [invitation, setInvitation] = useState<StaffInvitation | null>(null);
   const [invitationBusy, setInvitationBusy] = useState(false);
+  const [invitationLoading, setInvitationLoading] = useState(true);
   const [invitationError, setInvitationError] = useState("");
 
   useEffect(() => {
@@ -512,6 +513,8 @@ function LegacyOwnerStaff({ store, staff, applications, statuses, onReview }: { 
         }
       } catch (error) {
         if (active) setInvitationError(error instanceof Error ? error.message : "Could not load the invitation code.");
+      } finally {
+        if (active) setInvitationLoading(false);
       }
     })();
     return () => { active = false; };
@@ -543,35 +546,52 @@ function LegacyOwnerStaff({ store, staff, applications, statuses, onReview }: { 
   const copy = async () => {
     if (!invitation?.code || expired) return toast.error(expired ? "This code has expired. Generate a new one." : "Generate an invitation code first.");
     try {
-      await navigator.clipboard.writeText(invitation.code);
-      toast.success("Join code copied");
+      await navigator.clipboard.writeText(`${join}?code=${encodeURIComponent(invitation.code)}`);
+      toast.success("Invitation link copied");
     } catch (error) {
-      toast.error("Could not copy the code", { description: error instanceof Error ? error.message : "Copy it manually instead." });
+      toast.error("Could not copy the invitation link", { description: error instanceof Error ? error.message : "Share the code manually instead." });
     }
   };
-  return <>
-    <div className="page-heading"><div><p className="eyebrow">TEAM</p><h1>Staff</h1></div><button className="primary-button" disabled={invitationBusy} onClick={() => void generate()}>{invitationBusy ? "Generating…" : invitation ? "Generate new code" : "Generate invite code"}</button></div>
-    <section className="panel"><div className="panel-head"><h2>Staff invitation</h2></div>
-      {invitation ? <><code>{invitation.code}</code><small>{expired ? "Expired — generate a new code." : `Expires ${new Date(invitation.expires_at).toLocaleString()}`}</small><div className="button-row"><button className="outline-button" disabled={expired} onClick={() => void copy()}>Copy code</button><a className="text-action" href={`${join}?code=${encodeURIComponent(invitation.code)}`}>Open staff join page</a></div></> : <small>No active code yet. Generate one to invite staff.</small>}
-      {invitationError && <p className="danger">{invitationError}</p>}
+  return <div className="modal-layer" onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+    <button type="button" className="sheet-backdrop" aria-label="Close employee invitation" onClick={onClose} />
+    <section className="settings-sheet team-invitation-sheet" role="dialog" aria-modal="true" aria-labelledby="employee-invitation-title">
+      <div className="sheet-header">
+        <div><p className="eyebrow">TEAM MANAGEMENT</p><h2 id="employee-invitation-title">Invite an employee</h2></div>
+        <button type="button" className="icon-button" aria-label="Close invitation" onClick={onClose}><X size={18} /></button>
+      </div>
+      <p className="muted">Generate a one-time join code and share it with the employee. They can apply to join {store.name}; approve their request from Team Management.</p>
+      <section className="panel team-invitation-card">
+        <div className="panel-head"><h3>Invitation code</h3></div>
+        {invitation ? <>
+          <code className="team-invitation-code">{invitation.code}</code>
+          <p className="muted">{expired ? "This code has expired. Generate a new one to invite employees." : `Expires ${new Date(invitation.expires_at).toLocaleString()}`}</p>
+          {!expired && <a className="text-action" href={`${join}?code=${encodeURIComponent(invitation.code)}`}>Open employee join page</a>}
+        </> : <p className="muted">No invitation code is available yet. Generate one to get started.</p>}
+        {invitationError && <p className="danger" role="alert">{invitationError}</p>}
+        <div className="button-row team-invitation-actions">
+          <button type="button" className="primary-button" disabled={invitationBusy || invitationLoading} onClick={() => void generate()}>
+            {invitationLoading ? "Loading invitation…" : invitationBusy ? "Generating…" : invitation ? "Generate new code" : "Generate invite code"}
+          </button>
+          {invitation && !expired && <button type="button" className="outline-button" onClick={() => void copy()}>Copy invitation link</button>}
+        </div>
+      </section>
     </section>
-    <section className="panel"><div className="panel-head"><h2>Pending approvals</h2><span>{applications.filter((item) => item.status === "pending").length}</span></div>{applications.filter((item) => item.status === "pending").length ? applications.filter((item) => item.status === "pending").map((app) => <div className="person-row" key={app.id}><div className="avatar">{app.name.slice(0, 2).toUpperCase()}</div><div><strong>{app.name}</strong><small>{app.email}</small><small>{store.name} · Joined {new Date(app.created_at).toLocaleDateString()}</small>{app.phone && <small>{app.phone}</small>}</div><div className="button-row"><button className="primary-button" onClick={() => void onReview(app, "approved")}>Approve</button><button className="outline-button" onClick={() => void onReview(app, "rejected")}>Reject</button></div></div>) : <Empty action="No staff applications waiting" />}</section>
-    <section className="panel"><div className="panel-head"><h2>Staff list</h2></div>{staff.length ? staff.map((person) => { const latest = statuses.find((row) => row.staff_id === person.id); return <div className="person-row" key={person.id}><div className="avatar">{person.name.slice(0, 2).toUpperCase()}</div><div><strong>{person.name}</strong><small>{person.phone || "No phone"} · {latest?.status?.replace("_", " ") || "Off duty"}</small></div></div>; }) : <Empty action="Invite staff to join this store" />}</section>
-  </>;
+  </div>;
 }
 
 function OwnerStaff({ store, staff, applications, statuses, onReview }: { store: CloudStore; staff: StoreRosterMember[]; applications: StaffApplication[]; statuses: StatusRow[]; onReview: (app: StaffApplication, status: "approved" | "rejected") => Promise<void> }) {
+  const [invitationOpen, setInvitationOpen] = useState(false);
   const employees = staff.filter((person) => person.role !== "owner");
   const managers = employees.filter((person) => person.role === "manager");
   const regularStaff = employees.filter((person) => person.role === "staff");
   const pending = applications.filter((application) => application.status === "pending");
   return <>
-    <div className="page-heading team-page-heading"><div><p className="eyebrow">TEAM MANAGEMENT</p><h1>Team</h1></div><button type="button" className="primary-button" onClick={() => toast.info("Employee invitations will be added in the next stage.")}><Plus size={16} /> Add Employee</button></div>
+    <div className="page-heading team-page-heading"><div><p className="eyebrow">TEAM MANAGEMENT</p><h1>Team</h1></div><button type="button" className="primary-button" onClick={() => setInvitationOpen(true)}><Plus size={16} /> Add Employee</button></div>
     <section className="team-summary" aria-label="Team totals">
       <article><span>Total employees</span><strong>{employees.length}</strong></article>
       <article><span>Managers</span><strong>{managers.length}</strong></article>
       <article><span>Regular staff</span><strong>{regularStaff.length}</strong></article>
-      <article><span>Pending invitations</span><strong>{pending.length}</strong></article>
+      <article><span>Pending join requests</span><strong>{pending.length}</strong></article>
     </section>
     <section className="panel team-table-panel"><div className="panel-head"><h2>Employees</h2><span>{employees.length} people</span></div>
       {employees.length ? <div className="team-table" role="table" aria-label="Business employees">
@@ -586,9 +606,10 @@ function OwnerStaff({ store, staff, applications, statuses, onReview }: { store:
             <button type="button" className="icon-button team-action" aria-label={`Manage ${person.name}`} title="Team actions coming next" onClick={() => toast.info("Employee management actions will be added in the next stage.")}><MoreIcon /></button>
           </div>;
         })}
-      </div> : <Empty action="No employees in this business yet" />}
+      </div> : <Empty action={pending.length ? "No approved employees yet. Review pending join requests below." : "No employees yet. Share an invitation link with Add Employee."} />}
     </section>
     {pending.length > 0 && <section className="panel"><div className="panel-head"><h2>Pending approvals</h2><span>{pending.length}</span></div>{pending.map((application) => <div className="person-row" key={application.id}><div className="avatar">{application.name.slice(0, 2).toUpperCase()}</div><div><strong>{application.name}</strong><small>{application.email} · {store.name}</small></div><div className="button-row"><button type="button" className="primary-button" onClick={() => void onReview(application, "approved")}>Approve</button><button type="button" className="outline-button" onClick={() => void onReview(application, "rejected")}>Reject</button></div></div>)}</section>}
+    {invitationOpen && <EmployeeInvitationDialog store={store} onClose={() => setInvitationOpen(false)} />}
   </>;
 }
 

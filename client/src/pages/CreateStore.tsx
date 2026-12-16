@@ -48,6 +48,11 @@ export default function CreateStore() {
           navigate("/?staff_pending=1");
           return;
         }
+        const staffInvitation = next.authUser.user_metadata?.staffInvitation as { code?: string } | undefined;
+        if (next.authUser.user_metadata?.account_type === "staff" || staffInvitation?.code) {
+          navigate(staffInvitation?.code ? `/join?code=${encodeURIComponent(staffInvitation.code)}&existing=1` : "/?staff_invite_required=1");
+          return;
+        }
       }
       setAccount(next);
       setPhone(next.profile.phone || "");
