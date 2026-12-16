@@ -21,9 +21,11 @@ import {
   loadAccount,
   loadCloudRows,
   loadRolePermissions,
+  recordBusinessSale,
   signOut,
   supabase,
   upsertCloudRows,
+  uploadProof,
   type AttendanceRecord,
   type CloudStore,
   type InAppNotification,
@@ -32,6 +34,7 @@ import {
 import type { BusinessRole } from "@/lib/roleAccess";
 import { dashboardPathForRole } from "@/lib/roleAccess";
 import type { CustomerInquiry } from "@/components/CustomerActionCard";
+import SalesWorkspace, { type ManualSaleInput, type NewPhotoSaleItem } from "@/components/SalesWorkspace";
 
 type ManagerTab = "overview" | "staff" | "inventory" | "sales" | "inquiries" | "reports";
 type Product = {
@@ -57,6 +60,8 @@ type Sale = {
   staff?: string;
   staff_id?: string;
   customer?: string;
+  phone?: string;
+  inventory_id?: string;
 };
 type Inquiry = CustomerInquiry;
 type StaffActivity = {
@@ -101,6 +106,12 @@ const today = () => new Date().toISOString().slice(0, 10);
 const currency = (amount: number, currencyCode = "NGN") =>
   new Intl.NumberFormat("en-NG", { style: "currency", currency: currencyCode, maximumFractionDigits: 0 }).format(Number(amount || 0));
 const dateTime = (value?: string | null) => value ? new Date(value).toLocaleString() : "—";
+const fileAsDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read the captured photo."));
+  reader.onerror = () => reject(reader.error || new Error("Could not read the captured photo."));
+  reader.readAsDataURL(file);
+});
 const permissionLabels: Record<string, string> = {
   "attendance.read": "attendance viewing",
   "inventory.read": "inventory viewing",
@@ -221,6 +232,104 @@ export default function ManagerDashboard() {
         setLoading(false);
       }
     }
+  };
+
+  const recordManualSale = async (saleInput: ManualSaleInput) => {
+    if (!store || !manager) throw new Error("Manager session is unavailable.");
+    if (!data.permissions.has("sales.write")) throw new Error("Sales recording is not enabled for your account.");
+    const product = data.products.find((item) => item.id === saleInput.inventoryId);
+    if (!product) throw new Error("This item is no longer in the inventory.");
+    if (!Number.isInteger(saleInput.quantity) || saleInput.quantity < 1 || saleInput.quantity > product.quantity) {
+      throw new Error("Enter a quantity within the available stock.");
+    }
+    if (!Number.isFinite(saleInput.unitPrice) || saleInput.unitPrice < 0) throw new Error("Enter a valid selling price.");
+    const saleId = crypto.randomUUID();
+    const result = supabase
+      ? await recordBusinessSale({
+        storeId: store.id,
+        saleId,
+        inventoryId: product.id,
+        quantity: saleInput.quantity,
+        unitPrice: saleInput.unitPrice,
+        payment: saleInput.payment,
+        customer: saleInput.customer,
+        phone: saleInput.phone,
+      })
+      : {
+        itemName: product.name,
+        saleAmount: saleInput.unitPrice * saleInput.quantity,
+        stockLeft: product.quantity - saleInput.quantity,
+        inventoryId: product.id,
+      };
+    const updatedProduct = { ...product, quantity: result.stockLeft };
+    const sale: Sale = {
+      id: saleId,
+      date: today(),
+      item: result.itemName,
+      quantity: saleInput.quantity,
+      amount: result.saleAmount,
+      payment: saleInput.payment,
+      staff: manager.name,
+      staff_id: manager.id,
+      inventory_id: result.inventoryId,
+      customer: saleInput.customer,
+      phone: saleInput.phone,
+    };
+    if (!supabase) {
+      localStorage.setItem(`storetally-${store.id}-sales`, JSON.stringify([sale, ...data.sales]));
+      localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify(data.products.map((item) => item.id === product.id ? updatedProduct : item)));
+    }
+    setData((current) => ({
+      ...current,
+      sales: [sale, ...current.sales],
+      products: current.products.map((item) => item.id === product.id ? updatedProduct : item),
+    }));
+    toast.success("Sale recorded and inventory updated.");
+  };
+
+  const recordPhotoSale = async (inventoryId: string | null, newItem?: NewPhotoSaleItem) => {
+    if (!store || !manager) throw new Error("Manager session is unavailable.");
+    if (!newItem) {
+      const product = data.products.find((item) => item.id === inventoryId);
+      if (!product) throw new Error("This item is no longer in the inventory.");
+      return recordManualSale({ inventoryId: product.id, quantity: 1, unitPrice: product.price, payment: "Cash" });
+    }
+    if (!data.permissions.has("inventory.write")) throw new Error("Inventory updates are not enabled for your account.");
+    const name = newItem.name.trim();
+    if (!name || !Number.isFinite(newItem.price) || newItem.price < 0) throw new Error("Enter a valid item name and price.");
+    if (!Number.isInteger(newItem.stock) || newItem.stock < 1) throw new Error("Stock must be at least one.");
+    const id = crypto.randomUUID();
+    const image = supabase ? await uploadProof(store.id, newItem.photo, "inventory") : await fileAsDataUrl(newItem.photo);
+    const product: Product = { id, name, price: newItem.price, quantity: newItem.stock, image, added_by: manager.name };
+    const saleId = crypto.randomUUID();
+    const result = supabase
+      ? await recordBusinessSale({
+        storeId: store.id,
+        saleId,
+        payment: "Cash",
+        quantity: 1,
+        unitPrice: newItem.price,
+        newInventory: product,
+      })
+      : { itemName: name, saleAmount: newItem.price, stockLeft: newItem.stock - 1, inventoryId: id };
+    const savedProduct = { ...product, name: result.itemName, quantity: result.stockLeft };
+    const sale: Sale = {
+      id: saleId,
+      date: today(),
+      item: result.itemName,
+      quantity: 1,
+      amount: result.saleAmount,
+      payment: "Cash",
+      staff: manager.name,
+      staff_id: manager.id,
+      inventory_id: result.inventoryId,
+    };
+    if (!supabase) {
+      localStorage.setItem(`storetally-${store.id}-sales`, JSON.stringify([sale, ...data.sales]));
+      localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([savedProduct, ...data.products]));
+    }
+    setData((current) => ({ ...current, sales: [sale, ...current.sales], products: [savedProduct, ...current.products] }));
+    toast.success("Item added and sale recorded.");
   };
 
   useEffect(() => {
@@ -514,32 +623,17 @@ export default function ManagerDashboard() {
         </>}
       </section>}
 
-      {tab === "sales" && <section>
-        <div className="page-heading"><div><p className="eyebrow">SALES PERFORMANCE</p><h1>Sales</h1></div></div>
-        {!data.permissions.has("sales.read") ? <PermissionNotice permission="sales.read" /> : <>
-          <section className="overview-grid">
-            <article><span>Sales today</span><strong>{currency(todaySales.reduce((sum, sale) => sum + Number(sale.amount || 0), 0), store.currency_code)}</strong></article>
-            <article><span>Transactions today</span><strong>{todaySales.length}</strong></article>
-            <article><span>Units sold today</span><strong>{todaySales.reduce((sum, sale) => sum + Number(sale.quantity || 0), 0)}</strong></article>
-            <article><span>Outstanding inquiries</span><strong>{data.permissions.has("inquiries.read") ? unresolvedInquiries.length : "—"}</strong></article>
-          </section>
-          <section className="panel">
-            <div className="panel-head"><h2>Daily sales summary</h2><span>{today()}</span></div>
-            {(["Cash", "Transfer", "POS", "Debt"] as const).map((payment) => {
-              const amount = todaySales.filter((sale) => sale.payment === payment).reduce((sum, sale) => sum + Number(sale.amount || 0), 0);
-              return <div className="grow-row" key={payment}><strong>{payment}</strong><span>{currency(amount, store.currency_code)}</span></div>;
-            })}
-          </section>
-          <section className="panel">
-            <div className="panel-head"><h2>Sales history</h2><span>{data.sales.length} records</span></div>
-            {data.sales.slice(0, 50).map((sale) => <div className="grow-row" key={sale.id}>
-              <div><strong>{sale.item}</strong><small>{sale.date} · {sale.quantity} units · {sale.customer || sale.staff || "Sale"}</small></div>
-              <strong>{currency(sale.amount, store.currency_code)}</strong>
-            </div>)}
-            {!data.sales.length && <p className="muted">No sales are available for this shop.</p>}
-          </section>
-        </>}
-      </section>}
+      {tab === "sales" && <SalesWorkspace
+        store={store!}
+        sales={data.sales}
+        products={data.products}
+        canReadSales={data.permissions.has("sales.read")}
+        canReadInventory={data.permissions.has("inventory.read")}
+        canRecordSales={data.permissions.has("sales.write")}
+        canAddInventory={data.permissions.has("inventory.write")}
+        onManualSale={recordManualSale}
+        onPhotoSale={recordPhotoSale}
+      />}
 
       {tab === "inquiries" && <section>
         <div className="page-heading"><div><p className="eyebrow">CUSTOMER FOLLOW-UP</p><h1>Inquiries</h1></div></div>

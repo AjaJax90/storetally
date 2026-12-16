@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { BarChart3, Box, Building2, CalendarCheck, Camera, Check, Clock3, DollarSign, LayoutDashboard, LogOut, Plus, Search, Settings, ShoppingBag, Store as StoreIcon, Trash2, UserRound, UsersRound } from "lucide-react";
-import { getLatestStaffInvitation, generateStaffInvitation, getSupabaseErrorMessage, listAttendanceRecords, listStaff, listStaffApplications, loadAccount, loadCloudRows, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
+import { getLatestStaffInvitation, generateStaffInvitation, getSupabaseErrorMessage, listAttendanceRecords, listStaff, listStaffApplications, loadAccount, loadCloudRows, recordBusinessSale, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
 import type { BusinessRole } from "@/lib/roleAccess";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
 import OwnerSettingsPanel from "@/components/OwnerSettingsPanel";
+import SalesWorkspace, { type ManualSaleInput, type NewPhotoSaleItem } from "@/components/SalesWorkspace";
 import { compressInventoryPhoto } from "@/lib/inventoryPhoto";
 import { trpc } from "@/lib/trpc";
 
@@ -17,6 +18,12 @@ type StatusRow = { id: string; store_id: string; staff_id: string; status: "on_d
 
 const naira = (n: number, currencyCode = "NGN") => new Intl.NumberFormat("en-NG", { style: "currency", currency: currencyCode, maximumFractionDigits: 0 }).format(Number(n || 0));
 const today = () => new Date().toISOString().slice(0, 10);
+const fileAsDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read the captured photo."));
+  reader.onerror = () => reject(reader.error || new Error("Could not read the captured photo."));
+  reader.readAsDataURL(file);
+});
 const ownerFirstName = (profileName?: string, metadataName?: string, email?: string) => {
   const emailName = email?.split("@")[0]?.trim().toLowerCase();
   const title = /^(mr|mrs|ms|miss|dr|prof)\.?$/i;
@@ -180,14 +187,93 @@ export default function OwnerDashboard() {
   const pendingCount = applications.filter((item) => item.status === "pending").length;
   const openSettings = () => setSettingsOpen(true);
 
-  const saveSale = async (item: Product, qty: number, price: number, payment: Sale["payment"]) => {
-    if (!store || !item) return;
-    const sale: Sale = { id: crypto.randomUUID(), date: today(), item: item.name, quantity: qty, amount: price * qty, payment, staff: userName };
-    await upsertCloudRows("sales", store.id, [sale]);
-    await upsertCloudRows("inventory", store.id, products.map((row) => row.id === item.id ? { ...row, quantity: Math.max(0, row.quantity - qty) } : row));
+  const saveSale = async (
+    item: Product,
+    qty: number,
+    price: number,
+    payment: Sale["payment"],
+    customerDetails?: { customer?: string; phone?: string },
+  ) => {
+    if (!store || !item) throw new Error("Store session is unavailable.");
+    if (!Number.isInteger(qty) || qty < 1 || qty > item.quantity) throw new Error("Enter a quantity within the available stock.");
+    if (!Number.isFinite(price) || price < 0) throw new Error("Enter a valid selling price.");
+    const saleId = crypto.randomUUID();
+    const result = supabase
+      ? await recordBusinessSale({
+        storeId: store.id,
+        saleId,
+        inventoryId: item.id,
+        quantity: qty,
+        unitPrice: price,
+        payment,
+        customer: customerDetails?.customer,
+        phone: customerDetails?.phone,
+      })
+      : { itemName: item.name, saleAmount: price * qty, stockLeft: item.quantity - qty, inventoryId: item.id };
+    const sale: Sale = {
+      id: saleId,
+      date: today(),
+      item: result.itemName,
+      quantity: qty,
+      amount: result.saleAmount,
+      payment,
+      staff: userName,
+      inventory_id: result.inventoryId,
+      customer: customerDetails?.customer,
+      phone: customerDetails?.phone,
+    };
+    const updatedProduct = { ...item, quantity: result.stockLeft };
+    if (!supabase) {
+      localStorage.setItem(`storetally-${store.id}-sales`, JSON.stringify([sale, ...sales]));
+      localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify(products.map((row) => row.id === item.id ? updatedProduct : row)));
+    }
     setSales((rows) => [sale, ...rows]);
-    setProducts((rows) => rows.map((row) => row.id === item.id ? { ...row, quantity: Math.max(0, row.quantity - qty) } : row));
-    toast.success("Sale recorded");
+    setProducts((rows) => rows.map((row) => row.id === item.id ? updatedProduct : row));
+    toast.success("Sale recorded and inventory updated.");
+  };
+
+  const savePhotoSale = async (inventoryId: string | null, newItem?: NewPhotoSaleItem) => {
+    if (!store) throw new Error("Store session is unavailable.");
+    if (!newItem) {
+      const item = products.find((product) => product.id === inventoryId);
+      if (!item) throw new Error("This item is no longer in the inventory.");
+      return saveSale(item, 1, item.price, "Cash");
+    }
+    const name = newItem.name.trim();
+    if (!name || !Number.isFinite(newItem.price) || newItem.price < 0) throw new Error("Enter a valid item name and price.");
+    if (!Number.isInteger(newItem.stock) || newItem.stock < 1) throw new Error("Stock must be at least one.");
+    const productId = crypto.randomUUID();
+    const image = supabase ? await uploadProof(store.id, newItem.photo, "inventory") : await fileAsDataUrl(newItem.photo);
+    const product: Product = { id: productId, name, price: newItem.price, quantity: newItem.stock, image, added_by: userName };
+    const saleId = crypto.randomUUID();
+    const result = supabase
+      ? await recordBusinessSale({
+        storeId: store.id,
+        saleId,
+        payment: "Cash",
+        quantity: 1,
+        unitPrice: newItem.price,
+        newInventory: product,
+      })
+      : { itemName: name, saleAmount: newItem.price, stockLeft: newItem.stock - 1, inventoryId: productId };
+    const savedProduct = { ...product, name: result.itemName, quantity: result.stockLeft };
+    const sale: Sale = {
+      id: saleId,
+      date: today(),
+      item: result.itemName,
+      quantity: 1,
+      amount: result.saleAmount,
+      payment: "Cash",
+      staff: userName,
+      inventory_id: result.inventoryId,
+    };
+    if (!supabase) {
+      localStorage.setItem(`storetally-${store.id}-sales`, JSON.stringify([sale, ...sales]));
+      localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([savedProduct, ...products]));
+    }
+    setSales((rows) => [sale, ...rows]);
+    setProducts((rows) => [savedProduct, ...rows]);
+    toast.success("Item added and sale recorded.");
   };
 
   const saveCustomerInquiry = async (inquiry: CustomerInquiry) => {
@@ -197,17 +283,17 @@ export default function OwnerDashboard() {
   };
   const saveCustomerSale = async (sale: CustomerSale) => {
     const product = products.find((item) => item.id === sale.inventory_id);
-    if (!product || product.quantity < sale.quantity) throw new Error("This item no longer has enough stock. Refresh and try again.");
-    const updatedProduct = { ...product, quantity: product.quantity - sale.quantity };
-    if (supabase) {
-      await upsertCloudRows("sales", store!.id, [sale]);
-      await upsertCloudRows("inventory", store!.id, [updatedProduct]);
-    } else {
-      localStorage.setItem(`storetally-${store!.id}-sales`, JSON.stringify([sale, ...sales]));
-      localStorage.setItem(`storetally-${store!.id}-inventory`, JSON.stringify(products.map((item) => item.id === product.id ? updatedProduct : item)));
-    }
-    setSales((rows) => [sale, ...rows]);
-    setProducts((rows) => rows.map((item) => item.id === product.id ? updatedProduct : item));
+    if (!product || !sale.quantity) throw new Error("This item is no longer available.");
+    await saveSale(product, sale.quantity, sale.amount / sale.quantity, sale.payment, {
+      customer: sale.customer,
+      phone: sale.phone,
+    });
+  };
+
+  const recordManualSale = (sale: ManualSaleInput) => {
+    const item = products.find((product) => product.id === sale.inventoryId);
+    if (!item) throw new Error("This item is no longer in the inventory.");
+    return saveSale(item, sale.quantity, sale.unitPrice, sale.payment, { customer: sale.customer, phone: sale.phone });
   };
 
   const renderToday = () => <Today ownerName={userName} salesTotal={salesTotal} itemsSold={itemsSold} inquiriesToday={inquiriesToday} staff={staff} latestStatus={latestStatus} products={products} onSaveSale={saveSale} onOpenCustomerAction={() => setActionOpen(true)} onRefresh={() => store && void refresh(store.id)} store={store!} staffCount={staff.length} />;
@@ -219,7 +305,7 @@ export default function OwnerDashboard() {
         {businesses.length > 1 && <label className="business-switcher"><StoreIcon size={15} /><span className="sr-only">Switch business</span><select aria-label="Switch business" value={store.id} onChange={(event) => switchBusiness(event.target.value)}>{businesses.map((business) => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label>}
       </div>
       <div className="header-actions">
-        <button type="button" className="outline-button add-business-button" onClick={() => navigate("/create-store")}><Plus size={15} /> Add New Business</button>
+        <button type="button" className="primary-button add-business-button" onClick={() => navigate("/create-store")}><Plus size={16} /><span>Add business</span></button>
         <button type="button" className="icon-button dashboard-settings-button" title="Owner settings" aria-label="Open settings" aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={openSettings}><Settings size={18} /></button>
         <button type="button" className="icon-button" title="Sign out" aria-label="Sign out" onClick={async () => { await signOut(); localStorage.removeItem("storetally_current_session"); localStorage.removeItem("current_store_id"); navigate("/"); }}><LogOut size={18} /></button>
       </div>
@@ -239,7 +325,17 @@ export default function OwnerDashboard() {
     <div className="dashboard-content owner-dashboard-content">
       {tab === "dashboard" && <OwnerOverview ownerName={userName} store={store} sales={sales} products={products} staffCount={staff.length} pendingCount={pendingCount} onNavigate={setTab} />}
       {tab === "inventory" && <Inventory owner store={store} products={products} setProducts={setProducts} staffName={userName} />}
-      {tab === "sales" && <SalesSection store={store} sales={sales} products={products} onSaveSale={saveSale} />}
+      {tab === "sales" && <SalesWorkspace
+        store={store}
+        sales={sales}
+        products={products}
+        canReadSales
+        canReadInventory
+        canRecordSales
+        canAddInventory
+        onManualSale={recordManualSale}
+        onPhotoSale={savePhotoSale}
+      />}
       {tab === "attendance" && <AttendanceSection staff={staff} statuses={statuses} records={attendanceRecords} />}
       {tab === "team" && <OwnerStaff store={store} staff={staff} applications={applications} statuses={statuses} onReview={async (app, status) => {
         try {
@@ -286,33 +382,6 @@ function OwnerOverview({ ownerName, store, sales, products, staffCount, pendingC
       <button type="button" onClick={() => onNavigate("sales")}><DollarSign size={18} /><span><strong>View sales</strong><small>{todaySales.length} sales recorded today</small></span></button>
       <button type="button" onClick={() => onNavigate("team")}><UsersRound size={18} /><span><strong>Manage team</strong><small>{pendingCount ? `${pendingCount} pending applications` : "View employees"}</small></span></button>
     </section>
-  </>;
-}
-
-function SalesSection({ store, sales, products, onSaveSale }: {
-  store: CloudStore;
-  sales: Sale[];
-  products: Product[];
-  onSaveSale: (item: Product, qty: number, price: number, payment: Sale["payment"]) => Promise<void>;
-}) {
-  const [itemId, setItemId] = useState("");
-  const [qty, setQty] = useState(1);
-  const [price, setPrice] = useState("");
-  const [payment, setPayment] = useState<Sale["payment"]>("Cash");
-  const chosen = products.find((item) => item.id === itemId);
-  const submit = async () => {
-    if (!chosen) return toast.error("Select an item");
-    await onSaveSale(chosen, qty, Number(price || chosen.price), payment);
-  };
-  return <>
-    <div className="page-heading"><div><p className="eyebrow">SALES</p><h1>Sales</h1></div></div>
-    <section className="panel"><div className="panel-head"><h2>Record a sale</h2></div><div className="form-grid">
-      <select value={itemId} onChange={(event) => { const item = products.find((row) => row.id === event.target.value); setItemId(event.target.value); setPrice(String(item?.price || 0)); }}><option value="">Select item</option>{products.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-      <input type="number" min="1" value={qty} onChange={(event) => setQty(Number(event.target.value))} placeholder="Quantity" />
-      <input type="number" min="0" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="Price" />
-      <select value={payment} onChange={(event) => setPayment(event.target.value as Sale["payment"])}><option>Cash</option><option>Transfer</option><option>POS</option><option>Debt</option></select>
-    </div><button type="button" className="primary-button full-button" disabled={!chosen} onClick={() => void submit()}>Record sale</button></section>
-    <section className="panel"><div className="panel-head"><h2>Recent sales</h2><span>{sales.length}</span></div>{sales.length ? sales.slice(0, 20).map((sale) => <div className="grow-row" key={sale.id}><div><strong>{sale.item}</strong><small>{sale.date} · {sale.quantity} item{sale.quantity === 1 ? "" : "s"} · {sale.payment}</small></div><b>{naira(sale.amount, store.currency_code || "NGN")}</b></div>) : <Empty action="No sales recorded" />}</section>
   </>;
 }
 

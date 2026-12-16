@@ -254,6 +254,52 @@ export async function recordSmartSale(input: {
   }
   return { itemName: result.item_name, saleAmount, stockLeft };
 }
+export async function recordBusinessSale(input: {
+  storeId: string;
+  saleId: string;
+  payment: "Cash" | "Transfer" | "POS" | "Debt";
+  inventoryId?: string;
+  quantity: number;
+  unitPrice?: number;
+  newInventory?: Record<string, unknown>;
+  customer?: string;
+  phone?: string;
+}) {
+  const { data, error } = await requireClient().rpc("record_business_sale", {
+    p_store_id: input.storeId,
+    p_sale_id: input.saleId,
+    p_payment: input.payment,
+    p_inventory_id: input.inventoryId || null,
+    p_quantity: input.quantity,
+    p_unit_price: input.unitPrice ?? null,
+    p_new_inventory: input.newInventory || null,
+    p_customer_name: input.customer || null,
+    p_customer_phone: input.phone || null,
+  });
+  if (error) throw error;
+  if (!data || typeof data !== "object") throw new Error("Sale was saved without returning the updated stock.");
+  const result = data as Record<string, unknown>;
+  const saleAmount = Number(result.sale_amount);
+  const unitPrice = Number(result.unit_price);
+  const stockLeft = Number(result.stock_left);
+  if (
+    typeof result.item_name !== "string"
+    || !Number.isFinite(saleAmount)
+    || !Number.isFinite(unitPrice)
+    || !Number.isInteger(stockLeft)
+    || stockLeft < 0
+    || typeof result.inventory_id !== "string"
+  ) {
+    throw new Error("Sale was saved without valid item and stock details.");
+  }
+  return {
+    itemName: result.item_name,
+    saleAmount,
+    unitPrice,
+    stockLeft,
+    inventoryId: result.inventory_id,
+  };
+}
 export async function updateStore(storeId: string, patch: Partial<CloudStore>) {
   const { error } = await requireClient().rpc("update_store_profile", {
     p_store_id: storeId,

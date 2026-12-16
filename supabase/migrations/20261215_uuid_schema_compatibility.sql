@@ -1140,6 +1140,126 @@ $$;
 revoke all on function public.record_staff_sale(uuid, uuid, uuid, text, uuid, jsonb) from public, anon;
 grant execute on function public.record_staff_sale(uuid, uuid, uuid, text, uuid, jsonb) to authenticated;
 
+create or replace function public.record_business_sale(
+  p_store_id uuid,
+  p_sale_id uuid,
+  p_payment text,
+  p_inventory_id text,
+  p_quantity integer,
+  p_unit_price numeric,
+  p_new_inventory jsonb,
+  p_customer_name text,
+  p_customer_phone text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_item public.inventory%rowtype;
+  v_inventory_id uuid;
+  v_inventory_data_id text;
+  v_item_name text;
+  v_staff_id uuid;
+  v_staff_name text;
+  v_unit_price numeric;
+  v_total numeric;
+  v_stock integer;
+begin
+  if auth.uid() is null or not public.is_store_member(p_store_id) then
+    raise exception 'An active store membership is required.' using errcode = '42501';
+  end if;
+  if p_sale_id is null then raise exception 'A sale ID is required.'; end if;
+  if not public.has_store_permission(p_store_id, 'sales.write') then
+    raise exception 'Sales recording is not enabled for this account.' using errcode = '42501';
+  end if;
+  if p_quantity is null or p_quantity < 1 then raise exception 'Sale quantity must be at least one.'; end if;
+  if p_payment is null or p_payment not in ('Cash','Transfer','POS','Debt') then
+    raise exception 'Unsupported sale payment method.';
+  end if;
+
+  select id, name into v_staff_id, v_staff_name
+  from public.store_staff
+  where store_id = p_store_id and auth_user_id = auth.uid()
+    and coalesce(active, true)
+  limit 1;
+  if v_staff_name is null then
+    select full_name into v_staff_name from public.profiles where id = auth.uid();
+    v_staff_name := coalesce(v_staff_name, auth.jwt() ->> 'email', 'Store member');
+  end if;
+
+  if p_new_inventory is not null then
+    if p_inventory_id is not null then raise exception 'Choose an existing item or create a new item, not both.'; end if;
+    if not public.has_store_permission(p_store_id, 'inventory.write') then
+      raise exception 'Adding inventory is not enabled for this account.' using errcode = '42501';
+    end if;
+    v_inventory_id := nullif(p_new_inventory ->> 'id', '')::uuid;
+    v_item_name := nullif(btrim(p_new_inventory ->> 'name'), '');
+    v_stock := coalesce(nullif(p_new_inventory ->> 'quantity', '')::integer, 0);
+    v_unit_price := coalesce(p_unit_price, nullif(p_new_inventory ->> 'price', '')::numeric);
+    if v_inventory_id is null or v_item_name is null then raise exception 'New item name and ID are required.'; end if;
+    if v_stock < p_quantity then raise exception 'New item stock is lower than the sale quantity.'; end if;
+    if v_unit_price is null or v_unit_price < 0 or v_unit_price::text in ('NaN', 'Infinity', '-Infinity') then
+      raise exception 'Enter a valid item price.';
+    end if;
+    v_stock := v_stock - p_quantity;
+    insert into public.inventory(id, store_id, product_name, category, sku, quantity, selling_price, purchase_price, image_url, data)
+    values (
+      v_inventory_id, p_store_id, v_item_name, nullif(p_new_inventory ->> 'category', ''),
+      nullif(p_new_inventory ->> 'sku', ''), v_stock, v_unit_price,
+      nullif(p_new_inventory ->> 'costPrice', '')::numeric,
+      coalesce(p_new_inventory ->> 'image', p_new_inventory ->> 'image_url'),
+      p_new_inventory || jsonb_build_object('id', v_inventory_id::text, 'quantity', v_stock)
+    );
+    v_inventory_data_id := coalesce(p_new_inventory ->> 'id', v_inventory_id::text);
+  else
+    if p_inventory_id is null then raise exception 'An inventory item is required.'; end if;
+    select * into v_item
+    from public.inventory
+    where store_id = p_store_id
+      and (id::text = p_inventory_id or data ->> 'id' = p_inventory_id)
+    order by (id::text = p_inventory_id) desc
+    limit 1
+    for update;
+    if not found then raise exception 'Inventory item was not found in this store.'; end if;
+    if v_item.quantity < p_quantity then raise exception 'OUT_OF_STOCK'; end if;
+    v_item_name := v_item.product_name;
+    v_unit_price := coalesce(p_unit_price, v_item.selling_price);
+    if v_unit_price is null or v_unit_price < 0 or v_unit_price::text in ('NaN', 'Infinity', '-Infinity') then
+      raise exception 'Inventory item price is invalid.';
+    end if;
+    v_stock := v_item.quantity - p_quantity;
+    v_inventory_id := v_item.id;
+    v_inventory_data_id := coalesce(nullif(v_item.data ->> 'id', ''), v_item.id::text);
+    update public.inventory set quantity = v_stock where id = v_item.id and store_id = p_store_id;
+  end if;
+
+  v_total := v_unit_price * p_quantity;
+  insert into public.sales(id, store_id, inventory_id, product_name, quantity, unit_price, total_amount, sold_by, sale_date, payment_method, data)
+  values (
+    p_sale_id, p_store_id, v_inventory_id, v_item_name, p_quantity, v_unit_price, v_total,
+    auth.uid(), current_date, p_payment,
+    jsonb_build_object(
+      'id', p_sale_id, 'date', current_date::text, 'item', v_item_name,
+      'inventory_id', v_inventory_data_id, 'quantity', p_quantity, 'amount', v_total,
+      'payment', p_payment, 'staff', v_staff_name, 'staff_id', v_staff_id,
+      'customer', nullif(btrim(p_customer_name), ''),
+      'phone', nullif(btrim(p_customer_phone), '')
+    )
+  );
+  return jsonb_build_object(
+    'item_name', v_item_name,
+    'sale_amount', v_total,
+    'unit_price', v_unit_price,
+    'stock_left', v_stock,
+    'inventory_id', v_inventory_data_id
+  );
+end;
+$$;
+revoke all on function public.record_business_sale(uuid, uuid, text, text, integer, numeric, jsonb, text, text) from public, anon;
+grant execute on function public.record_business_sale(uuid, uuid, text, text, integer, numeric, jsonb, text, text) to authenticated;
+
 create or replace function public.capture_inventory_history()
 returns trigger
 language plpgsql

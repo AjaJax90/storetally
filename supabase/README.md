@@ -18,6 +18,12 @@ The owner-business RPC uses a UUID-derived join code, so it does not depend on
 the schema where pgcrypto is installed. It also safely handles projects whose
 store-creation trigger has already inserted the owner membership.
 
+The updated migration also installs `record_business_sale`, which records a
+sale and decrements stock atomically for the shared owner, manager, and staff
+Sales workspace. Existing-item sales require `sales.write`; creating inventory
+from a photo sale also requires `inventory.write`. Re-run the updated migration
+in the SQL Editor before using this sales workflow.
+
 Do not run [`schema.sql`](./schema.sql) or the legacy migrations against this
 project; they expect text IDs and a different table shape. This repository does
 not apply Supabase migrations automatically.
