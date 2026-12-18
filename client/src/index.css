@@ -275,6 +275,21 @@ h3 { color: #342a25; font-family: 'Manrope', sans-serif; font-size: 20px; letter
 .empty-state { min-height:74px; display:grid; place-items:center; text-align:center; border:1px dashed #e8ddd4; border-radius:12px; }
 .upload-box { min-height:112px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; margin-bottom:10px; border:1px dashed #d9c8bc; border-radius:14px; color:#806a5d; background:#fcfaf8; text-align:center; }
 .upload-box input { display:none; }.upload-box small { color:#a49388; }
+.manual-inventory-entry > .muted { margin:0 0 12px; font-size:11px; line-height:1.5; }
+.manual-inventory-photo-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+.manual-inventory-photo-actions .outline-button { flex:1; justify-content:center; }
+.manual-inventory-entry .photo-preview { max-height:320px; }
+.staff-shift-card { padding:10px 0; border-top:1px solid #f2e8e0; }
+.staff-shift-card:first-of-type { border-top:0; }
+.staff-shift-summary { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.staff-shift-summary strong { color:#41332c; font-size:12px; }
+.staff-shift-summary span,.staff-shift-event small { color:#9b8b80; font-size:10px; }
+.staff-shift-timeline { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.staff-shift-event { min-width:105px; display:flex; align-items:center; gap:7px; padding:6px; border:1px solid #efe5dd; border-radius:10px; background:#fcfaf8; }
+.staff-shift-event img { width:42px; height:42px; border-radius:8px; object-fit:cover; }
+.staff-shift-event strong,.staff-shift-event small { display:block; text-transform:capitalize; }
+.report-inventory-details { margin-top:10px; }
+.report-inventory-details > summary { color:#806a5d; font-size:11px; font-weight:800; cursor:pointer; }
 .photo-preview { width:100%; max-height:260px; margin:10px 0; border-radius:12px; object-fit:cover; }
 .mode-toggle { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
 .mode-toggle button { min-height:48px; display:flex; align-items:center; justify-content:center; gap:7px; border:1px solid #eadcd3; border-radius:12px; color:#806a5d; background:#fff; font-size:11px; font-weight:800; }.mode-toggle button.active { color:#fff; border-color:#e07a5f; background:#e07a5f; }

@@ -18,6 +18,7 @@ import {
   listAttendanceRecords,
   listNotifications,
   listStaff,
+  listStaffStatusLogs,
   loadAccount,
   loadCloudRows,
   loadRolePermissions,
@@ -35,6 +36,8 @@ import type { BusinessRole } from "@/lib/roleAccess";
 import { dashboardPathForRole } from "@/lib/roleAccess";
 import type { CustomerInquiry } from "@/components/CustomerActionCard";
 import SalesWorkspace, { type ManualSaleInput, type NewPhotoSaleItem } from "@/components/SalesWorkspace";
+import ManualInventoryEntry, { type ManualInventoryItem } from "@/components/ManualInventoryEntry";
+import StaffShiftReport from "@/components/StaffShiftReport";
 
 type ManagerTab = "overview" | "staff" | "inventory" | "sales" | "inquiries" | "reports";
 type Product = {
@@ -44,10 +47,12 @@ type Product = {
   size?: string;
   colour?: string;
   price: number;
+  costPrice?: number;
   quantity: number;
   image?: string;
   sku?: string;
   location?: string;
+  notes?: string;
   added_by?: string;
 };
 type Sale = {
@@ -71,7 +76,9 @@ type StaffActivity = {
   status: "on_duty" | "on_break" | "off_duty" | "absent";
   created_at: string;
   cash_handled?: number | null;
+  proof_path?: string | null;
 };
+type EodReconciliation = { id: string; date: string; variance: number; notes?: string | null };
 type InventoryChange = {
   id: string;
   inventory_id: string;
@@ -96,6 +103,8 @@ type ManagerData = {
   inquiries: Inquiry[];
   attendance: AttendanceRecord[];
   activities: StaffActivity[];
+  activitiesError: string;
+  eod: EodReconciliation[];
   notifications: InAppNotification[];
   reports: DailyReport[];
   inventoryHistory: InventoryChange[];
@@ -114,6 +123,7 @@ const fileAsDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
 });
 const permissionLabels: Record<string, string> = {
   "attendance.read": "attendance viewing",
+  "eod.read": "end-of-day reconciliation viewing",
   "inventory.read": "inventory viewing",
   "inventory.write": "stock updates",
   "inquiries.read": "inquiry viewing",
@@ -131,6 +141,8 @@ const emptyData: ManagerData = {
   inquiries: [],
   attendance: [],
   activities: [],
+  activitiesError: "",
+  eod: [],
   notifications: [],
   reports: [],
   inventoryHistory: [],
@@ -164,24 +176,18 @@ export default function ManagerDashboard() {
         attendance: JSON.parse(localStorage.getItem(`storetally-${storeId}-attendance`) || "[]") as AttendanceRecord[],
         staff: JSON.parse(localStorage.getItem(`storetally-${storeId}-staff`) || "[]") as StoreRosterMember[],
         activities: JSON.parse(localStorage.getItem(`storetally-${storeId}-statuses`) || "[]") as StaffActivity[],
+        eod: JSON.parse(localStorage.getItem(`storetally-${storeId}-eod`) || "[]") as EodReconciliation[],
       };
     }
 
     const permissions = await loadRolePermissions(storeId, userId);
     const canRead = (name: string) => permissions.has(name);
-    const [staff, sales, products, inquiries, attendance, activities, notifications, reports] = await Promise.all([
+    const [staff, sales, products, inquiries, attendance, notifications, reports, eod] = await Promise.all([
       listStaff(storeId),
       canRead("sales.read") ? loadCloudRows<Sale>("sales", storeId, { resolveProofs: false }) : Promise.resolve([]),
       canRead("inventory.read") ? loadCloudRows<Product>("inventory", storeId) : Promise.resolve([]),
       canRead("inquiries.read") ? loadCloudRows<Inquiry>("inquiries", storeId) : Promise.resolve([]),
       canRead("attendance.read") ? listAttendanceRecords(storeId) : Promise.resolve([]),
-      canRead("attendance.read")
-        ? (async () => {
-          const { data: rows, error } = await supabase!.from("staff_status_logs").select("*").eq("store_id", storeId).order("created_at", { ascending: false });
-          if (error) throw error;
-          return (rows || []) as StaffActivity[];
-        })()
-        : Promise.resolve([]),
       listNotifications(storeId, userId),
       canRead("reports.read")
         ? (async () => {
@@ -190,7 +196,28 @@ export default function ManagerDashboard() {
           return (rows || []) as DailyReport[];
         })()
         : Promise.resolve([]),
+      canRead("eod.read")
+        ? (async () => {
+          const { data: rows, error } = await supabase!.from("eod_reconciliations").select("id,date,variance,notes").eq("store_id", storeId).order("date", { ascending: false });
+          if (error) throw error;
+          return (rows || []) as EodReconciliation[];
+        })()
+        : Promise.resolve([]),
     ]);
+
+    let activities: StaffActivity[] = [];
+    let activitiesError = "";
+    if (canRead("attendance.read")) {
+        try {
+          activities = await listStaffStatusLogs(storeId);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Could not load staff status logs.";
+          console.error("StoreTally manager staff status logs load failed", error);
+          activitiesError = message.includes("permission denied")
+            ? `${message}. Confirm you are signed in and rerun the latest compatibility migration; do not grant access to anon.`
+            : message;
+        }
+    }
 
     let inventoryHistory: InventoryChange[] = [];
     let historyError = "";
@@ -207,7 +234,7 @@ export default function ManagerDashboard() {
       }
     }
 
-    return { permissions, staff, sales, products, inquiries, attendance, activities, notifications, reports, inventoryHistory, historyError };
+    return { permissions, staff, sales, products, inquiries, attendance, activities, activitiesError, eod, notifications, reports, inventoryHistory, historyError };
   };
 
   const refresh = async (storeId?: string, userId?: string) => {
@@ -447,6 +474,14 @@ export default function ManagerDashboard() {
     }
   };
 
+  const saveInventoryItem = async (item: ManualInventoryItem) => {
+    if (!store || !manager) throw new Error("Manager session is unavailable.");
+    if (!data.permissions.has("inventory.write")) throw new Error("Inventory updates are not enabled for your account.");
+    if (supabase) await upsertCloudRows("inventory", store.id, [item]);
+    else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([item, ...data.products]));
+    setData((current) => ({ ...current, products: [item, ...current.products] }));
+  };
+
   const updateInquiry = async (inquiry: Inquiry, status: Inquiry["status"]) => {
     if (!store || !data.permissions.has("inquiries.write")) return toast.error("Inquiry updates are not enabled for this manager.");
     const updated = {
@@ -578,11 +613,12 @@ export default function ManagerDashboard() {
         </section>
         {data.permissions.has("attendance.read") && <section className="panel">
           <div className="panel-head"><h2>Staff activity</h2><span>Latest updates</span></div>
+          {data.activitiesError && <p className="manager-inline-note" role="status">{data.activitiesError}</p>}
           {data.activities.slice(0, 20).map((activity) => <div className="grow-row" key={activity.id}>
             <div><strong>{data.staff.find((person) => person.id === activity.staff_id)?.name || "Employee"}</strong><small>{dateTime(activity.created_at)}</small></div>
             <span className={`status ${activity.status}`}>{activity.status.replace("_", " ")}</span>
           </div>)}
-          {!data.activities.length && <p className="muted">No staff activity has been recorded.</p>}
+          {!data.activitiesError && !data.activities.length && <p className="muted">No staff activity has been recorded.</p>}
         </section>}
       </section>}
 
@@ -595,6 +631,7 @@ export default function ManagerDashboard() {
             <article><span>Low stock</span><strong>{lowStock.length}</strong></article>
             <article><span>Discrepancies</span><strong>{data.products.filter((item) => item.quantity < 0).length}</strong></article>
           </section>
+          {data.permissions.has("inventory.write") && <ManualInventoryEntry store={store!} addedBy={manager?.name || profileName} onSave={saveInventoryItem} />}
           <section className="panel">
             <div className="panel-head"><h2>Available stock</h2><span>{data.products.length} products</span></div>
             {data.products.map((product) => <article className="inventory-row" key={product.id}>
@@ -675,6 +712,28 @@ export default function ManagerDashboard() {
             <article><span>Low-stock products</span><strong>{data.permissions.has("inventory.read") ? lowStock.length : "Restricted"}</strong></article>
             <article><span>Unresolved inquiries</span><strong>{data.permissions.has("inquiries.read") ? unresolvedInquiries.length : "Restricted"}</strong></article>
           </section>
+          {data.permissions.has("sales.read") && <section className="panel">
+            <div className="panel-head"><h2>Sales today</h2><span>{todaySales.length} transactions</span></div>
+            {todaySales.map((sale) => <div className="grow-row" key={sale.id}><div><strong>{sale.item}</strong><small>{sale.quantity} units · {sale.payment} · {sale.staff || "Staff"}</small></div><b>{currency(sale.amount, store.currency_code)}</b></div>)}
+            {!todaySales.length && <p className="muted">No sales recorded today.</p>}
+          </section>}
+          {data.permissions.has("inventory.read") && <section className="panel">
+            <div className="panel-head"><h2>Inventory snapshot</h2><span>{data.products.length} products · {data.products.reduce((sum, item) => sum + item.quantity, 0)} units</span></div>
+            {lowStock.map((item) => <div className="grow-row" key={item.id}><strong>{item.name}</strong><span>{item.quantity} remaining · {item.quantity <= 0 ? "Out of stock" : "Low stock"}</span></div>)}
+            {!lowStock.length && <p className="muted">No low-stock products.</p>}
+            <details className="report-inventory-details"><summary>View all inventory quantities</summary>{data.products.map((item) => <div className="grow-row" key={item.id}><strong>{item.name}</strong><span>{item.quantity} units{item.location ? ` · ${item.location}` : ""}</span></div>)}</details>
+            {data.inventoryHistory.slice(0, 10).map((change) => {
+              const product = change.next_data || change.previous_data;
+              return <div className="grow-row" key={change.id}><div><strong>{product?.name || "Inventory adjustment"}</strong><small>{change.change_type} · {dateTime(change.created_at)}</small></div><span>{product?.quantity ?? "—"} units</span></div>;
+            })}
+          </section>}
+          {(data.permissions.has("inquiries.read") || data.permissions.has("eod.read")) && <section className="panel">
+            <div className="panel-head"><h2>Disputes &amp; exceptions</h2><span>{(data.permissions.has("inquiries.read") ? unresolvedInquiries.length : 0) + (data.permissions.has("eod.read") ? data.eod.filter((entry) => Number(entry.variance) !== 0).length : 0)} items</span></div>
+            {data.permissions.has("inquiries.read") && unresolvedInquiries.map((item) => <div className="grow-row" key={item.id}><div><strong>{item.status} inquiry · {item.customer_name}</strong><small>{item.what_asked} · {item.phone}</small></div><span className="status">{item.status}</span></div>)}
+            {data.permissions.has("eod.read") && data.eod.filter((entry) => Number(entry.variance) !== 0).map((entry) => <div className="grow-row" key={entry.id}><div><strong>Cash variance · {entry.date}</strong><small>{entry.notes || "End-of-day reconciliation mismatch"}</small></div><b>{currency(entry.variance, store.currency_code)}</b></div>)}
+            {!(data.permissions.has("inquiries.read") && unresolvedInquiries.length) && !(data.permissions.has("eod.read") && data.eod.some((entry) => Number(entry.variance) !== 0)) && <p className="muted">No unresolved inquiries or cash variances.</p>}
+          </section>}
+          {data.permissions.has("attendance.read") ? <StaffShiftReport staff={data.staff} attendance={data.attendance} statusLogs={data.activities} /> : <PermissionNotice permission="attendance.read" />}
           <section className="panel">
             <div className="panel-head"><h2>Daily operational summaries</h2><span>{data.reports.length} reports</span></div>
             {data.reports.map((report) => <div className="grow-row" key={report.id}>

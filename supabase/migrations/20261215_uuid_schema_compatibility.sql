@@ -262,6 +262,7 @@ create table if not exists public.staff_status_logs (
   staff_id uuid not null references public.store_staff(id) on delete cascade,
   status text not null check (status in ('on_duty','on_break','off_duty','absent')),
   cash_handled numeric(14,2),
+  proof_path text,
   created_at timestamptz not null default now()
 );
 create table if not exists public.visual_checks (

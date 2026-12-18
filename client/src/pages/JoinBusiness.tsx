@@ -118,9 +118,14 @@ export default function JoinBusiness() {
         toast.success("Confirm your email", { description: "Your application will appear for the owner after you confirm your email." });
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Please check the invitation code and try again.";
+      const errorMessage = error instanceof Error ? error.message : "Please check the invitation code and try again.";
+      const emailRateLimited = /rate.?limit|over_email_send_rate_limit|email.*limit/i.test(errorMessage);
+      const message = emailRateLimited
+        ? "Supabase is temporarily limiting confirmation emails. Wait for the limit to reset before retrying. If this staff account already exists in Supabase, use the existing-account sign-in option instead of creating it again. Configure custom SMTP in Supabase Auth for reliable ongoing invitations."
+        : errorMessage;
       if (message.includes("This code is expired.") || message.includes("This code is not valid.")) setCodeError(message);
-      toast.error(message);
+      if (emailRateLimited) setCodeError(message);
+      toast.error(emailRateLimited ? "Confirmation email limit reached" : message, emailRateLimited ? { description: message } : undefined);
     } finally {
       setBusy(false);
     }

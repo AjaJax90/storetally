@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { Box, Camera, Check, Clock3, DollarSign, FileText, Image as ImageIcon, LogOut, Plus, Search, ShoppingBag } from "lucide-react";
-import { getStaffApplicationForUser, listStaff, loadAccount, loadCloudRows, loadMemberPermissions, recordBusinessSale, signOut, supabase, upsertAttendanceRecord, upsertCloudRows, uploadProof, type CloudStore, type StaffPermissions, type StoreStaff } from "@/lib/supabase";
+import { getStaffApplicationForUser, listAttendanceRecords, listStaff, listStaffStatusLogs, loadAccount, loadCloudRows, loadMemberPermissions, recordBusinessSale, signOut, supabase, upsertAttendanceRecord, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffPermissions, type StaffStatusLog, type StoreStaff } from "@/lib/supabase";
 import { dashboardPathForRole, type BusinessRole } from "@/lib/roleAccess";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
 import LiveCameraCapture from "@/components/LiveCameraCapture";
+import ManualInventoryEntry, { type ManualInventoryItem } from "@/components/ManualInventoryEntry";
+import StaffShiftReport from "@/components/StaffShiftReport";
 import SalesWorkspace, { type ManualSaleInput, type NewPhotoSaleItem } from "@/components/SalesWorkspace";
 import { compressInventoryPhoto } from "@/lib/inventoryPhoto";
 import { trpc } from "@/lib/trpc";
@@ -14,7 +16,7 @@ type Tab = "today" | "inventory" | "sales" | "inquiries" | "visual" | "report";
 type Sale = { id: string; date: string; item: string; quantity: number; amount: number; payment: "Cash" | "Transfer" | "POS" | "Debt"; staff: string; staff_id?: string; inventory_id?: string; customer?: string; phone?: string };
 type Product = { id: string; name: string; size?: string; category?: string; colour?: string; price: number; quantity: number; image?: string; sku?: string; location?: string; notes?: string; added_by?: string };
 type Inquiry = CustomerInquiry & { sale_id?: string };
-type StatusRow = { id: string; store_id: string; staff_id: string; status: "on_duty" | "on_break" | "off_duty" | "absent"; created_at: string; cash_handled?: number | null };
+type StatusRow = StaffStatusLog;
 const today = () => new Date().toISOString().slice(0, 10);
 const naira = (value: number, currencyCode = "NGN") => new Intl.NumberFormat("en-NG", { style: "currency", currency: currencyCode, maximumFractionDigits: 0 }).format(Number(value || 0));
 const defaultPermissions: StaffPermissions = { can_add_inventory: false, can_record_sales: false, can_view_reports: false };
@@ -35,10 +37,12 @@ export default function StaffDashboard() {
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [statuses, setStatuses] = useState<StatusRow[]>([]);
   const [actionOpen, setActionOpen] = useState(false);
-  const [checkInCameraOpen, setCheckInCameraOpen] = useState(false);
+  const [cameraAction, setCameraAction] = useState<"check_in" | "on_break" | "on_duty" | "off_duty" | null>(null);
   const [checkInBusy, setCheckInBusy] = useState(false);
+  const [statusLogError, setStatusLogError] = useState("");
   const [staffPermissions, setStaffPermissions] = useState(defaultPermissions);
 
   useEffect(() => {
@@ -73,6 +77,8 @@ export default function StaffDashboard() {
         setSales(JSON.parse(localStorage.getItem(`storetally-${selected.id}-sales`) || "[]") as Sale[]);
         setProducts(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inventory`) || "[]") as Product[]);
         setInquiries(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inquiries`) || "[]") as Inquiry[]);
+        setAttendance(JSON.parse(localStorage.getItem(`storetally-${selected.id}-attendance`) || "[]") as AttendanceRecord[]);
+        setStatuses(JSON.parse(localStorage.getItem(`storetally-${selected.id}-statuses`) || "[]") as StatusRow[]);
         const demoSettings = JSON.parse(localStorage.getItem(`storetally-${selected.id}-settings`) || "null") as { staff_permissions?: StaffPermissions } | null;
         setStaffPermissions({ ...demoDefaultPermissions, ...demoSettings?.staff_permissions });
         return;
@@ -99,13 +105,21 @@ export default function StaffDashboard() {
   }, [navigate]);
 
   const refresh = async (storeId: string) => {
-    const [saleRows, inventoryRows, inquiryRows, statusRows] = await Promise.all([
+    const [saleRows, inventoryRows, inquiryRows, attendanceRows] = await Promise.all([
       loadCloudRows<Sale>("sales", storeId),
       loadCloudRows<Product>("inventory", storeId),
       loadCloudRows<Inquiry>("inquiries", storeId).catch(() => []),
-      supabase!.from("staff_status_logs").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).then(({ data }) => data || []),
+      listAttendanceRecords(storeId),
     ]);
-    setSales(saleRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStatuses(statusRows as StatusRow[]);
+    let statusRows: StatusRow[] = [];
+    try {
+      statusRows = await listStaffStatusLogs(storeId);
+      setStatusLogError("");
+    } catch (error) {
+      console.error("StoreTally staff status logs load failed", error);
+      setStatusLogError(error instanceof Error ? error.message : "Could not load staff status logs.");
+    }
+    setSales(saleRows); setProducts(inventoryRows); setInquiries(inquiryRows); setAttendance(attendanceRows); setStatuses(statusRows);
   };
 
   const mySales = useMemo(() => sales.filter((sale) => sale.staff_id === staff?.id || (!sale.staff_id && Boolean(profileName) && sale.staff === profileName)), [sales, staff, profileName]);
@@ -113,9 +127,9 @@ export default function StaffDashboard() {
   const myStatus = statuses.find((row) => (row as any).staff_id === staff?.id)?.status || "off_duty";
   const statusLabel = myStatus === "on_duty" ? "On Duty" : myStatus === "on_break" ? "On Break" : myStatus === "absent" ? "Absent" : "Off Duty";
 
-  const logStatus = async (status: StatusRow["status"], cash?: number) => {
+  const logStatus = async (status: StatusRow["status"], cash?: number, proofPath?: string) => {
     if (!store || !staff) throw new Error("Staff session is unavailable.");
-    const row = { store_id: store.id, staff_id: staff.id, status, cash_handled: cash || null };
+    const row = { store_id: store.id, staff_id: staff.id, status, cash_handled: cash ?? null, proof_path: proofPath || null };
     if (!supabase) {
       const demoRow = { ...row, id: crypto.randomUUID(), created_at: new Date().toISOString() };
       const next = [demoRow, ...statuses];
@@ -160,9 +174,11 @@ export default function StaffDashboard() {
           check_in_proof_path: proofPath,
           status: "present",
         };
-        localStorage.setItem(key, JSON.stringify([record, ...existing.filter((row) => row.staff_id !== staff.id || row.work_date !== record.work_date)]));
+        const nextAttendance = [record, ...existing.filter((row) => row.staff_id !== staff.id || row.work_date !== record.work_date)] as AttendanceRecord[];
+        setAttendance(nextAttendance);
+        localStorage.setItem(key, JSON.stringify(nextAttendance));
       }
-      await logStatus("on_duty");
+      await logStatus("on_duty", undefined, proofPath);
       toast.success("Checked in with live selfie");
     } catch (error) {
       toast.error("Check-in failed", { description: error instanceof Error ? error.message : "Could not save your check-in and selfie." });
@@ -170,10 +186,46 @@ export default function StaffDashboard() {
       setCheckInBusy(false);
     }
   };
-  const checkOut = async () => {
-    const cash = window.prompt("Cash you handled today? (optional)");
-    await logStatus("off_duty", cash ? Number(cash) : undefined);
-    toast.success("Checked out");
+  const transitionWithSelfie = async (file: File, status: "on_break" | "on_duty" | "off_duty") => {
+    if (!store || !staff || checkInBusy) return;
+    setCheckInBusy(true);
+    try {
+      const proofPath = supabase ? await uploadProof(store.id, file, "attendance") : await fileAsDataUrl(file);
+      const cashInput = status === "off_duty" ? window.prompt("Cash you handled today? (optional)") : null;
+      const cash = cashInput?.trim() ? Number(cashInput) : undefined;
+      if (cashInput?.trim() && (!Number.isFinite(cash) || cash! < 0)) throw new Error("Enter a valid cash amount.");
+      const checkedAt = new Date();
+      const record = attendance.find((row) => row.staff_id === staff.id && row.work_date === checkedAt.toISOString().slice(0, 10));
+
+      if (status === "off_duty") {
+        if (supabase) {
+          await upsertAttendanceRecord({
+            store_id: store.id,
+            staff_id: staff.id,
+            work_date: checkedAt.toISOString().slice(0, 10),
+            check_out_at: checkedAt.toISOString(),
+            check_out_proof_path: proofPath,
+            status: "checked_out",
+          });
+        } else {
+          const next = attendance.map((row) => row.id === record?.id ? {
+            ...row,
+            check_out_at: checkedAt.toISOString(),
+            check_out_proof_path: proofPath,
+            status: "checked_out" as const,
+          } : row);
+          setAttendance(next);
+          localStorage.setItem(`storetally-${store.id}-attendance`, JSON.stringify(next));
+        }
+      }
+
+      await logStatus(status, cash, proofPath);
+      toast.success(status === "off_duty" ? "Checked out with selfie" : status === "on_break" ? "Break started with selfie" : "Back from break with selfie");
+    } catch (error) {
+      toast.error("Could not save shift update", { description: error instanceof Error ? error.message : "Please try again." });
+    } finally {
+      setCheckInBusy(false);
+    }
   };
   const saveCustomerInquiry = async (inquiry: CustomerInquiry) => {
     if (!store) throw new Error("Store session is unavailable.");
@@ -342,7 +394,7 @@ export default function StaffDashboard() {
       {tab === "today" && <section>
         <div className="page-heading"><div><p className="eyebrow">{new Date().toLocaleDateString()}</p><h1>Hello, {profileName}</h1></div></div>
         <div className="metric-grid"><div className="metric-card"><span>MY SALES TODAY</span><strong>{naira(todayMySales.reduce((sum, row) => sum + row.amount, 0), store.currency_code || "NGN")}</strong></div><div className="metric-card"><span>MY ITEMS SOLD</span><strong>{todayMySales.reduce((sum, row) => sum + row.quantity, 0)}</strong></div><div className="metric-card"><span>MY STATUS</span><strong>{statusLabel}</strong></div></div>
-        <section className="panel"><div className="panel-head"><h2>Shift status</h2><span>{statusLabel}</span></div>{myStatus === "off_duty" || myStatus === "absent" ? <button className="primary-button full-button" disabled={checkInBusy} onClick={() => setCheckInCameraOpen(true)}>{checkInBusy ? "Saving check-in…" : "Check In - Start Duty"}</button> : <div className="button-row"><button className="outline-button" onClick={() => void logStatus("on_break").catch((error) => toast.error(error.message))}>Go on Break</button><button className="outline-button" onClick={() => void logStatus("on_duty").catch((error) => toast.error(error.message))}>Back from Break</button><button className="primary-button" onClick={() => void checkOut().catch((error) => toast.error(error.message))}>Check Out - End Duty</button></div>}</section>
+        <section className="panel"><div className="panel-head"><h2>Shift status</h2><span>{statusLabel}</span></div>{statusLogError && <p className="manager-inline-note" role="status">{statusLogError}</p>}{myStatus === "off_duty" || myStatus === "absent" ? <button className="primary-button full-button" disabled={checkInBusy} onClick={() => setCameraAction("check_in")}>{checkInBusy ? "Saving shift update…" : "Check In - Start Duty"}</button> : myStatus === "on_break" ? <div className="button-row"><button className="primary-button" disabled={checkInBusy} onClick={() => setCameraAction("on_duty")}>Return from break · selfie</button><button className="outline-button" disabled={checkInBusy} onClick={() => setCameraAction("off_duty")}>Check Out · selfie</button></div> : <div className="button-row"><button className="outline-button" disabled={checkInBusy} onClick={() => setCameraAction("on_break")}>Go on break · selfie</button><button className="primary-button" disabled={checkInBusy} onClick={() => setCameraAction("off_duty")}>Check Out · selfie</button></div>}</section>
         <button className="primary-button full-button" onClick={async () => { try { const ids = await loadCloudRows<Sale>("sales", store.id); const expected = ids.filter((row) => row.date === today()).reduce((sum, row) => sum + row.amount, 0); const cash = window.prompt(`Cash Counted (${store.currency_code || "NGN"})`) || "0"; await supabase!.from("eod_reconciliations").upsert({ store_id: store.id, date: today(), staff_id: staff.id, expected_total: expected, cash_counted: Number(cash), transfer_total: 0, pos_total: 0, variance: Number(cash) - ids.filter((row) => row.date === today() && row.payment === "Cash").reduce((sum, row) => sum + row.amount, 0), notes: "" }, { onConflict: "store_id,date" }); toast.success("End of day saved"); } catch (error) { toast.error(error instanceof Error ? error.message : "Could not save EOD"); } }}><Check size={16} /> End of Day</button>
       </section>}
       {tab === "inventory" && <StaffInventory store={store} staff={staff} products={products} setProducts={setProducts} canAddInventory={staffPermissions.can_add_inventory} />}
@@ -362,10 +414,19 @@ export default function StaffDashboard() {
         onOpenAction={() => setActionOpen(true)}
       />}
       {tab === "visual" && <VisualCheck store={store} staff={staff} />}
-      {tab === "report" && staffPermissions.can_view_reports && <StaffReports sales={sales} currencyCode={store.currency_code || "NGN"} />}
+      {tab === "report" && staffPermissions.can_view_reports && <><StaffReports sales={mySales} currencyCode={store.currency_code || "NGN"} /><StaffShiftReport staff={staff ? [staff] : []} attendance={attendance} statusLogs={statuses} staffId={staff?.id} /></>}
     </div>
     {actionOpen && <CustomerActionSheet onClose={() => setActionOpen(false)} store={store} staffName={staff.name} staffId={staff.id} products={products} onSaveInquiry={saveCustomerInquiry} onSaveSale={saveCustomerSale} allowSale={staffPermissions.can_record_sales} />}
-    {checkInCameraOpen && <LiveCameraCapture title="Check in selfie" unavailableMessage="Camera is required for check in." requireUserFacingCamera onConfirm={(file) => { void checkInWithSelfie(file); }} onClose={() => setCheckInCameraOpen(false)} />}
+    {cameraAction && <LiveCameraCapture
+      title={cameraAction === "check_in" ? "Check in selfie" : cameraAction === "on_break" ? "Break start selfie" : cameraAction === "on_duty" ? "Return from break selfie" : "Check out selfie"}
+      unavailableMessage="A live camera selfie is required for this shift update."
+      requireUserFacingCamera
+      onConfirm={(file) => {
+        if (cameraAction === "check_in") void checkInWithSelfie(file);
+        else void transitionWithSelfie(file, cameraAction);
+      }}
+      onClose={() => setCameraAction(null)}
+    />}
   </main>;
 }
 
@@ -378,7 +439,11 @@ function StaffReports({ sales, currencyCode }: { sales: Sale[]; currencyCode: st
 }
 
 function StaffInventory({ store, staff, products, setProducts, canAddInventory }: { store: CloudStore; staff: StoreStaff; products: Product[]; setProducts: (updater: Product[] | ((prev: Product[]) => Product[])) => void; canAddInventory: boolean }) {
-  const [photo, setPhoto] = useState(""); const [search, setSearch] = useState(""); const [mode, setMode] = useState<"shelf" | "individual">("shelf"); const [aiBusy, setAiBusy] = useState(false); const [form, setForm] = useState({ name: "", category: "Dress", size: "", colour: "", price: "", qty: "1", sku: "", location: "", notes: "" });
+  const [photo, setPhoto] = useState("");
+  const [search, setSearch] = useState("");
+  const [mode, setMode] = useState<"shelf" | "individual">("shelf");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [form, setForm] = useState({ name: "", category: "Dress", size: "", colour: "", price: "", qty: "1", sku: "", location: "", notes: "" });
   const analyzeClothing = trpc.inventory.analyzeClothing.useMutation();
   const savePhoto = async (file?: File) => {
     if (!file) return;
@@ -395,8 +460,8 @@ function StaffInventory({ store, staff, products, setProducts, canAddInventory }
         reader.onerror = () => reject(reader.error || new Error("Could not read the selected image."));
         reader.readAsDataURL(prepared);
       });
-      const suggestion = await analyzeClothing.mutateAsync({ imageDataUrl, mode });
-      setForm((old) => ({ ...old, name: suggestion.name, category: suggestion.category, size: suggestion.size === "Unknown" ? "" : suggestion.size, colour: suggestion.colour === "Unknown" ? "" : suggestion.colour, price: suggestion.price === null ? old.price : String(suggestion.price), qty: String(mode === "shelf" ? suggestion.quantity : 1), notes: suggestion.notes }));
+      const suggestion = await analyzeClothing.mutateAsync({ imageDataUrl, mode: "shelf" });
+      setForm((old) => ({ ...old, name: suggestion.name, category: suggestion.category, size: suggestion.size === "Unknown" ? "" : suggestion.size, colour: suggestion.colour === "Unknown" ? "" : suggestion.colour, price: suggestion.price === null ? old.price : String(suggestion.price), qty: String(suggestion.quantity), notes: suggestion.notes }));
       toast.success("AI suggestions ready", { description: "Review the prefilled details; add a price if no tag was readable." });
     } catch (error) {
       const message = error instanceof Error ? error.message : "The AI service is unavailable. You can enter the item details manually.";
@@ -405,9 +470,38 @@ function StaffInventory({ store, staff, products, setProducts, canAddInventory }
       setAiBusy(false);
     }
   };
-  const save = async () => { if (!canAddInventory) return toast.error("Your owner has disabled inventory updates for staff."); if (!form.name.trim()) return toast.error("Item name is required"); const item = { id: crypto.randomUUID(), name: form.name, category: form.category, size: form.size, colour: form.colour, price: Number(form.price || 0), quantity: Number(form.qty || 1), sku: form.sku, location: form.location, notes: form.notes, image: photo, added_by: staff.name }; if (supabase) await upsertCloudRows("inventory", store.id, [item]); else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([item, ...products])); setProducts((old) => [item, ...old]); toast.success("Item added - owner can see it now"); };
+  const saveShelfItem = async () => {
+    if (!canAddInventory) return toast.error("Your owner has disabled inventory updates for staff.");
+    if (!form.name.trim()) return toast.error("Item name is required");
+    const item: Product = { id: crypto.randomUUID(), name: form.name, category: form.category, size: form.size, colour: form.colour, price: Number(form.price || 0), quantity: Number(form.qty || 1), sku: form.sku, location: form.location, notes: form.notes, image: photo, added_by: staff.name };
+    if (supabase) await upsertCloudRows("inventory", store.id, [item]);
+    else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([item, ...products]));
+    setProducts((rows) => [item, ...rows]);
+    toast.success("Item added - owner can see it now");
+  };
+  const saveIndividualItem = async (item: ManualInventoryItem) => {
+    if (!canAddInventory) throw new Error("Your owner has disabled inventory updates for staff.");
+    if (supabase) await upsertCloudRows("inventory", store.id, [item]);
+    else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([item, ...products]));
+    setProducts((rows) => [item, ...rows]);
+  };
   const list = products.filter((item) => !search || `${item.name} ${item.colour} ${item.sku}`.toLowerCase().includes(search.toLowerCase()));
-  return <><div className="page-heading"><div><p className="eyebrow">INVENTORY</p><h1>AI Powered Snap</h1></div></div>{!canAddInventory && <section className="panel"><p className="muted">Your owner has disabled inventory updates for staff.</p></section>}<div className="mode-toggle"><button type="button" className={mode === "shelf" ? "active" : ""} disabled={aiBusy || !canAddInventory} onClick={() => setMode("shelf")}><Camera size={16} /> AI Powered</button><button type="button" className={mode === "individual" ? "active" : ""} disabled={aiBusy || !canAddInventory} onClick={() => setMode("individual")}><Box size={16} /> Individual Snap</button></div><section className="panel"><label className="upload-box"><input type="file" accept="image/*" capture="environment" disabled={aiBusy || !canAddInventory} onChange={(e) => { void savePhoto(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Preparing photo and analyzing…" : "Take or upload photo"}</strong><small>{aiBusy ? "Large photos are resized before analysis" : "AI suggests item details and fills in the form"}</small></label>{photo && <img className="photo-preview" src={photo} alt="Detected item" />}<div className="form-grid">{([["name","Name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling Price"],["qty","Qty"],["sku","SKU"],["location","Shelf Location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{label}</span><input disabled={!canAddInventory} type={["price","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}</div><button className="primary-button full-button" disabled={!canAddInventory} onClick={() => void save()}><Check size={15} /> Save Item</button></section><section className="panel"><div className="history-search"><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search inventory" /></div>{list.map((item) => <div className="inventory-row" key={item.id}>{item.image && <img src={item.image} alt="" />}<div><strong>{item.name}</strong><small>{item.size} · {item.colour} · {naira(item.price, store.currency_code || "NGN")} · Qty {item.quantity}</small>{item.added_by && <small>Added by {item.added_by}</small>}</div></div>)}</section></>;
+
+  return <>
+    <div className="page-heading"><div><p className="eyebrow">INVENTORY</p><h1>Inventory</h1></div></div>
+    {!canAddInventory && <section className="panel"><p className="muted">Your owner has disabled inventory updates for staff.</p></section>}
+    <div className="mode-toggle">
+      <button type="button" className={mode === "shelf" ? "active" : ""} disabled={aiBusy || !canAddInventory} onClick={() => setMode("shelf")}><Camera size={16} /> Shelf Snap</button>
+      <button type="button" className={mode === "individual" ? "active" : ""} disabled={aiBusy || !canAddInventory} onClick={() => setMode("individual")}><Box size={16} /> Individual Snap</button>
+    </div>
+    {mode === "individual" ? <ManualInventoryEntry store={store} addedBy={staff.name} disabled={!canAddInventory} onSave={saveIndividualItem} /> : <section className="panel">
+      <label className="upload-box"><input type="file" accept="image/*" capture="environment" disabled={aiBusy || !canAddInventory} onChange={(event) => { void savePhoto(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Preparing photo and analyzing…" : "Take or upload shelf photo"}</strong><small>{aiBusy ? "Large photos are resized before analysis" : "AI suggests shelf item details for review"}</small></label>
+      {photo && <img className="photo-preview" src={photo} alt="Inventory shelf snap" />}
+      <div className="form-grid">{([["name","Name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling Price"],["qty","Qty"],["sku","SKU"],["location","Shelf Location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{label}</span><input disabled={!canAddInventory} type={["price","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(event) => setForm({ ...form, [key]: event.target.value })} /></label>)}</div>
+      <button className="primary-button full-button" disabled={!canAddInventory} onClick={() => void saveShelfItem()}><Check size={15} /> Save Shelf Item</button>
+    </section>}
+    <section className="panel"><div className="history-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search inventory" /></div>{list.map((item) => <div className="inventory-row" key={item.id}>{item.image && <img src={item.image} alt="" />}<div><strong>{item.name}</strong><small>{item.size} · {item.colour} · {naira(item.price, store.currency_code || "NGN")} · Qty {item.quantity}</small>{item.added_by && <small>Added by {item.added_by}</small>}</div></div>)}</section>
+  </>;
 }
 
 function StaffInquiries({

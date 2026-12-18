@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
 import { BarChart3, Box, Building2, CalendarCheck, Camera, Check, Clock3, DollarSign, LayoutDashboard, LogOut, Plus, Search, Settings, ShoppingBag, Store as StoreIcon, Trash2, UserRound, UsersRound, X } from "lucide-react";
-import { getLatestStaffInvitation, generateStaffInvitation, getSupabaseErrorMessage, listAttendanceRecords, listStaff, listStaffApplications, loadAccount, loadCloudRows, recordBusinessSale, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffApplication, type StaffInvitation, type StoreRosterMember } from "@/lib/supabase";
+import { getLatestStaffInvitation, generateStaffInvitation, getSupabaseErrorMessage, listAttendanceRecords, listStaff, listStaffApplications, listStaffStatusLogs, loadAccount, loadCloudRows, recordBusinessSale, resolveProofUrls, reviewStaffApplication, signOut, supabase, upsertCloudRows, uploadProof, type AttendanceRecord, type CloudStore, type StaffApplication, type StaffInvitation, type StaffStatusLog, type StoreRosterMember } from "@/lib/supabase";
 import type { BusinessRole } from "@/lib/roleAccess";
 import CustomerActionSheet, { CustomerActionCard, type CustomerInquiry, type CustomerSale } from "@/components/CustomerActionCard";
 import OwnerSettingsPanel from "@/components/OwnerSettingsPanel";
 import SalesWorkspace, { type ManualSaleInput, type NewPhotoSaleItem } from "@/components/SalesWorkspace";
+import ManualInventoryEntry, { type ManualInventoryItem } from "@/components/ManualInventoryEntry";
+import StaffShiftReport from "@/components/StaffShiftReport";
 import { compressInventoryPhoto } from "@/lib/inventoryPhoto";
 import { trpc } from "@/lib/trpc";
 
@@ -14,7 +16,7 @@ type Tab = "dashboard" | "inventory" | "sales" | "attendance" | "team" | "report
 type Sale = { id: string; date: string; item: string; quantity: number; amount: number; payment: "Cash" | "Transfer" | "POS" | "Debt"; staff?: string; staff_id?: string; customer?: string; phone?: string; inventory_id?: string };
 type Product = { id: string; name: string; size?: string; category?: string; colour?: string; price: number; costPrice?: number; quantity: number; image?: string; sku?: string; location?: string; notes?: string; added_by?: string };
 type Inquiry = CustomerInquiry & { sale_id?: string };
-type StatusRow = { id: string; store_id: string; staff_id: string; status: "on_duty" | "on_break" | "off_duty" | "absent"; cash_handled?: number | null; created_at: string };
+type StatusRow = StaffStatusLog;
 
 const naira = (n: number, currencyCode = "NGN") => new Intl.NumberFormat("en-NG", { style: "currency", currency: currencyCode, maximumFractionDigits: 0 }).format(Number(n || 0));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -55,6 +57,7 @@ export default function OwnerDashboard() {
   const [eod, setEod] = useState<Record<string, unknown>[]>([]);
   const [actionOpen, setActionOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const statusLogWarning = useRef("");
 
   useEffect(() => {
     let active = true;
@@ -86,6 +89,7 @@ export default function OwnerDashboard() {
           setProducts(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inventory`) || "[]"));
           setInquiries(JSON.parse(localStorage.getItem(`storetally-${selected.id}-inquiries`) || "[]"));
           setAttendanceRecords(JSON.parse(localStorage.getItem(`storetally-${selected.id}-attendance`) || "[]"));
+          setStatuses(JSON.parse(localStorage.getItem(`storetally-${selected.id}-statuses`) || "[]"));
           return;
         }
         const auth = await supabase.auth.getUser();
@@ -109,6 +113,28 @@ export default function OwnerDashboard() {
     return () => { active = false; };
   }, [navigate]);
 
+  const loadStatusRows = async (storeId: string) => {
+    try {
+      const rows = supabase
+        ? await listStaffStatusLogs(storeId)
+        : JSON.parse(localStorage.getItem(`storetally-${storeId}-statuses`) || "[]") as StatusRow[];
+      statusLogWarning.current = "";
+      return rows;
+    } catch (error) {
+      const message = getSupabaseErrorMessage(error);
+      console.error("StoreTally staff status logs load failed", error);
+      if (statusLogWarning.current !== message) {
+        statusLogWarning.current = message;
+        toast.error("Could not load staff status logs", {
+          description: typeof error === "object" && error !== null && "code" in error && error.code === "42501"
+            ? `${message} Confirm you are signed in and rerun the latest compatibility migration; do not grant access to anon.`
+            : message,
+        });
+      }
+      return [];
+    }
+  };
+
   const refresh = async (storeId: string) => {
     const [salesRows, inventoryRows, inquiryRows, staffRows, apps, attendanceRows, statusRows, eodRows] = await Promise.all([
       loadCloudRows<Sale>("sales", storeId),
@@ -117,7 +143,7 @@ export default function OwnerDashboard() {
       listStaff(storeId),
       listStaffApplications(storeId),
       listAttendanceRecords(storeId),
-      supabase ? supabase.from("staff_status_logs").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).then(({ data }) => data || []) : Promise.resolve([]),
+      loadStatusRows(storeId),
       supabase ? supabase.from("eod_reconciliations").select("*").eq("store_id", storeId).order("date", { ascending: false }).then(({ data }) => data || []) : Promise.resolve([]),
     ]);
     setSales(salesRows); setProducts(inventoryRows); setInquiries(inquiryRows); setStaff(staffRows); setApplications(apps); setAttendanceRecords(attendanceRows); setStatuses(statusRows as StatusRow[]); setEod(eodRows);
@@ -135,6 +161,7 @@ export default function OwnerDashboard() {
           setProducts(JSON.parse(localStorage.getItem(`storetally-${storeId}-inventory`) || "[]"));
           setInquiries(JSON.parse(localStorage.getItem(`storetally-${storeId}-inquiries`) || "[]"));
           setAttendanceRecords(JSON.parse(localStorage.getItem(`storetally-${storeId}-attendance`) || "[]"));
+          setStatuses(JSON.parse(localStorage.getItem(`storetally-${storeId}-statuses`) || "[]"));
           return;
         }
         const [salesRows, inventoryRows, inquiryRows, staffRows, apps, attendanceRows, statusRows, eodRows] = await Promise.all([
@@ -144,7 +171,7 @@ export default function OwnerDashboard() {
           listStaff(storeId),
           listStaffApplications(storeId),
           listAttendanceRecords(storeId),
-          supabase.from("staff_status_logs").select("*").eq("store_id", storeId).order("created_at", { ascending: false }).then(({ data, error }) => { if (error) throw error; return data || []; }),
+          loadStatusRows(storeId),
           supabase.from("eod_reconciliations").select("*").eq("store_id", storeId).order("date", { ascending: false }).then(({ data, error }) => { if (error) throw error; return data || []; }),
         ]);
         if (!active) return;
@@ -345,7 +372,7 @@ export default function OwnerDashboard() {
           toast.error("Could not update staff application", { description: error instanceof Error ? error.message : "Try again." });
         }
       }} />}
-      {tab === "reports" && <Report sales={sales} staff={staff} statuses={statuses} inquiries={inquiries} products={products} eod={eod} currencyCode={store.currency_code || "NGN"} />}
+      {tab === "reports" && <Report sales={sales} staff={staff} statuses={statuses} attendance={attendanceRecords} inquiries={inquiries} products={products} eod={eod} currencyCode={store.currency_code || "NGN"} />}
     </div>
     {actionOpen && <CustomerActionSheet onClose={() => setActionOpen(false)} store={store} staffName={userName} products={products} onSaveInquiry={saveCustomerInquiry} onSaveSale={saveCustomerSale} />}
     {settingsOpen && <OwnerSettingsPanel store={store} ownerName={ownerProfileName} ownerPhone={ownerPhone} onClose={() => setSettingsOpen(false)} onSaved={(updatedStore, updatedOwnerName, updatedOwnerPhone) => {
@@ -459,7 +486,7 @@ function Inventory({ owner, store, products, setProducts, staffName }: { owner: 
     setPhoto("");
     try {
       const prepared = await compressInventoryPhoto(file);
-      const url = supabase ? await uploadProof(store.id, prepared, "visual_checks") : URL.createObjectURL(prepared);
+      const url = supabase ? await uploadProof(store.id, prepared, "inventory") : URL.createObjectURL(prepared);
       setPhoto(url);
       const imageDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -478,17 +505,22 @@ function Inventory({ owner, store, products, setProducts, staffName }: { owner: 
     }
   };
   const save = async () => { if (!form.name.trim()) return toast.error("Item name is required"); const item: Product = { id: crypto.randomUUID(), name: form.name.trim(), category: form.category, size: form.size, colour: form.colour, price: Number(form.price || 0), costPrice: owner ? Number(form.cost || 0) : undefined, quantity: Number(form.qty || 1), sku: form.sku, location: form.location, notes: form.notes, image: photo, added_by: staffName }; const next = [item, ...products]; if (supabase) await upsertCloudRows("inventory", store.id, [item]); else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify(next)); setProducts(next); setForm({ name: "", category: "Dress", size: "", colour: "", price: "", cost: "", qty: "1", sku: "", location: "", notes: "" }); setPhoto(""); toast.success("Item saved"); };
+  const saveIndividualItem = async (item: ManualInventoryItem) => {
+    if (supabase) await upsertCloudRows("inventory", store.id, [item]);
+    else localStorage.setItem(`storetally-${store.id}-inventory`, JSON.stringify([item, ...products]));
+    setProducts((current) => [item, ...current]);
+  };
   const remove = async (id: string) => { if (!owner) return toast.error("Ask owner to remove this item"); const next = products.filter((item) => item.id !== id); await upsertCloudRows("inventory", store.id, next); setProducts(next); };
   const categories = ["All", ...Array.from(new Set(products.map((item) => item.category || "Other")))];
   return <>
-    <div className="page-heading"><div><p className="eyebrow">STOCK CONTROL</p><h1>AI Powered Snap</h1></div></div>
+    <div className="page-heading"><div><p className="eyebrow">STOCK CONTROL</p><h1>Inventory</h1></div></div>
     <div className="mode-toggle"><button type="button" className={mode === "shelf" ? "active" : ""} disabled={aiBusy} onClick={() => setMode("shelf")}><Camera size={16} /> Shelf Snap</button><button type="button" className={mode === "individual" ? "active" : ""} disabled={aiBusy} onClick={() => setMode("individual")}><Box size={16} /> Individual Snap</button></div>
-    <section className="panel"><label className="upload-box"><input type="file" accept="image/*" capture="environment" disabled={aiBusy} onChange={(e) => { void inputPhoto(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Preparing photo and analyzing…" : "Take or upload photo"}</strong><small>{aiBusy ? "Large photos are resized before analysis" : "AI suggests name, category, colour and size"}</small></label>{photo && <img className="photo-preview" src={photo} alt="Inventory snap" />}
+    {mode === "individual" ? <ManualInventoryEntry store={store} addedBy={staffName} showCostPrice={owner} onSave={saveIndividualItem} /> : <section className="panel"><label className="upload-box"><input type="file" accept="image/*" capture="environment" disabled={aiBusy} onChange={(e) => { void inputPhoto(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} /><Camera size={22} /><strong>{aiBusy ? "Preparing photo and analyzing…" : "Take or upload shelf photo"}</strong><small>{aiBusy ? "Large photos are resized before analysis" : "AI suggests shelf item details for review"}</small></label>{photo && <img className="photo-preview" src={photo} alt="Inventory shelf snap" />}
       <div className="form-grid">
         {([["name","Item name"],["category","Category"],["size","Size"],["colour","Colour"],["price","Selling price"],...(owner ? [["cost","Cost price"] as [string,string]] : []),["qty","Quantity"],["sku","SKU"],["location","Shelf location"]] as [string,string][]).map(([key,label]) => <label key={key}><span>{["price","cost"].includes(key) ? `${label} (${store.currency_code || "NGN"})` : label}</span><input type={["price","cost","qty"].includes(key) ? "number" : "text"} value={(form as any)[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}
         <label className="full"><span>Notes</span><textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
       </div><div className="button-row"><button className="primary-button" onClick={() => void save()}><Check size={15} /> Save All</button><button className="outline-button" onClick={() => setForm({ name: "", category: "Dress", size: "", colour: "", price: "", cost: "", qty: "1", sku: "", location: "", notes: "" })}><Plus size={15} /> Add Another</button></div>
-    </section>
+    </section>}
     <section className="panel"><div className="panel-head"><h2>Inventory list</h2><span>{list.length} items</span></div><div className="filter-row"><label><Search size={15} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search inventory" /></label><select value={category} onChange={(e) => setCategory(e.target.value)}>{categories.map((item) => <option key={item}>{item}</option>)}</select></div>{list.length ? list.map((item) => <article className="inventory-row" key={item.id}>{item.image ? <img src={item.image} alt="" /> : <div className="avatar"><Box size={16} /></div>}<div><strong>{item.name}</strong><small>{item.size || "Free Size"} · {item.colour || "Colour"} · {naira(item.price, store.currency_code || "NGN")}</small>{item.quantity <= 3 && <small className="danger">Low stock</small>}</div><div className="qty-controls"><button onClick={() => setProducts(products.map((row) => row.id === item.id ? { ...row, quantity: row.quantity + 1 } : row))}>+</button><b>{item.quantity}</b><button onClick={() => setProducts(products.map((row) => row.id === item.id ? { ...row, quantity: Math.max(0, row.quantity - 1) } : row))}>−</button></div>{owner && <button className="icon-button" title="Delete" onClick={() => void remove(item.id)}><Trash2 size={15} /></button>}</article>) : <Empty action="Take a photo to add the first item" />}</section>
   </>;
 }
@@ -623,8 +655,33 @@ function Grow({ sales, inquiries, products }: { sales: Sale[]; inquiries: Inquir
 }
 function SparkIcon() { return <BarChart3 size={20} />; }
 
-function Report({ sales, staff, statuses, inquiries, products, eod, currencyCode }: { sales: Sale[]; staff: StoreRosterMember[]; statuses: StatusRow[]; inquiries: Inquiry[]; products: Product[]; eod: Record<string, unknown>[]; currencyCode: string }) {
-  const dates = [...new Set(sales.map((sale) => sale.date))].sort().reverse();
-  return <><div className="page-heading"><div><p className="eyebrow">REPORT</p><h1>Business report</h1></div></div><section className="panel"><h2>Overall daily sales</h2>{dates.length ? dates.map((date) => { const rows = sales.filter((sale) => sale.date === date); const total = rows.reduce((sum, row) => sum + row.amount, 0); const items = rows.reduce((sum, row) => sum + row.quantity, 0); return <div className="grow-row" key={date}><div><strong>{date}</strong><small>{rows.length} orders · {items} items · {naira(total, currencyCode)}</small></div><b>{naira(Number((eod.find((row) => row.date === date) as any)?.variance || 0), currencyCode)}</b></div>; }) : <Empty action="Record a sale to build report history" />}</section><section className="panel"><h2>Sale attendant time and hours</h2>{staff.length ? staff.map((person) => <div className="grow-row" key={person.id}><strong>{person.name}</strong><small>{statuses.filter((row) => row.staff_id === person.id).length} status events</small></div>) : <Empty action="No staff hours logged" />}</section><section className="panel"><h2>Upcoming notifications</h2>{products.filter((item) => item.quantity <= 3).map((item) => <p key={item.id}>Inventory due: {item.name} - qty {item.quantity}</p>)}{inquiries.filter((item) => item.status === "Open").map((item) => <p key={item.id}>Enquiry: {item.what_asked} - open</p>)}{!eod.length && <p>EOD not done: reconciliation history is empty</p>}</section></>;
+function Report({ sales, staff, statuses, attendance, inquiries, products, eod, currencyCode }: { sales: Sale[]; staff: StoreRosterMember[]; statuses: StatusRow[]; attendance: AttendanceRecord[]; inquiries: Inquiry[]; products: Product[]; eod: Record<string, unknown>[]; currencyCode: string }) {
+  const dates = [...new Set([...sales.map((sale) => sale.date), ...eod.map((row) => String(row.date || ""))].filter(Boolean))].sort().reverse();
+  const lowStock = products.filter((item) => item.quantity <= 3);
+  const variances = eod.filter((row) => Number(row.variance || 0) !== 0);
+  const openInquiries = inquiries.filter((item) => item.status !== "Sold");
+  return <>
+    <div className="page-heading"><div><p className="eyebrow">REPORT</p><h1>Business report</h1></div></div>
+    <section className="panel"><h2>Overall daily sales</h2>{dates.length ? dates.map((date) => {
+      const rows = sales.filter((sale) => sale.date === date);
+      const total = rows.reduce((sum, row) => sum + row.amount, 0);
+      const items = rows.reduce((sum, row) => sum + row.quantity, 0);
+      const reconciliation = eod.find((row) => row.date === date);
+      return <div className="grow-row" key={date}>
+        <div><strong>{date}</strong><small>{rows.length} orders · {items} items · {naira(total, currencyCode)}</small></div>
+        <b>{reconciliation ? `Variance ${naira(Number(reconciliation.variance || 0), currencyCode)}` : "Not reconciled"}</b>
+      </div>;
+    }) : <Empty action="Record a sale to build report history" />}</section>
+    <section className="panel"><div className="panel-head"><h2>Inventory snapshot</h2><span>{products.length} products · {products.reduce((sum, item) => sum + item.quantity, 0)} units</span></div>
+      {lowStock.length ? lowStock.map((item) => <div className="grow-row" key={item.id}><strong>{item.name}</strong><span>{item.quantity} remaining · {item.quantity <= 0 ? "Out of stock" : "Low stock"}</span></div>) : <p className="muted">No low-stock items.</p>}
+      <details className="report-inventory-details"><summary>View all inventory quantities</summary>{products.map((item) => <div className="grow-row" key={item.id}><strong>{item.name}</strong><span>{item.quantity} units{item.location ? ` · ${item.location}` : ""}</span></div>)}</details>
+    </section>
+    <section className="panel"><div className="panel-head"><h2>Disputes &amp; exceptions</h2><span>{variances.length + openInquiries.length} items</span></div>
+      {variances.map((row) => <div className="grow-row" key={`variance-${String(row.id || row.date)}`}><div><strong>Cash variance · {String(row.date || "Date unavailable")}</strong><small>{String(row.notes || "End-of-day reconciliation mismatch")}</small></div><b>{naira(Number(row.variance || 0), currencyCode)}</b></div>)}
+      {openInquiries.map((item) => <div className="grow-row" key={item.id}><div><strong>Open customer inquiry · {item.customer_name}</strong><small>{item.what_asked} · {item.phone}</small></div><span className="status">{item.status}</span></div>)}
+      {!variances.length && !openInquiries.length && <p className="muted">No cash variances or unresolved inquiries.</p>}
+    </section>
+    <StaffShiftReport staff={staff} attendance={attendance} statusLogs={statuses} />
+  </>;
 }
 function Empty({ action }: { action: string }) { return <div className="empty-state"><p className="muted">{action}</p></div>; }
